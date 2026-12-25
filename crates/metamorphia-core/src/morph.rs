@@ -3,7 +3,7 @@ use glam::DVec2;
 use crate::{
     Image, Lattice, WarpField,
     field::FoldReport,
-    points::{MorphSpec, Placement},
+    points::{MorphSpec, Placement, Side},
     sample::{Filter, sample},
     tps::ThinPlateSpline,
 };
@@ -53,15 +53,7 @@ impl MorphWarps {
         if !(0.0..=1.0).contains(&t_warp) {
             return Err(MorphError::Position);
         }
-        let canvas = DVec2::new(size_a.0 as f64, size_a.1 as f64);
-        let placement = Placement::new(canvas, DVec2::new(size_b.0 as f64, size_b.1 as f64), spec.fit);
-        let (mut a, mut b): (Vec<_>, Vec<_>) =
-            spec.pairs.iter().filter(|p| p.enabled).map(|p| (p.a, placement.to_canvas(p.b))).unzip();
-        if spec.pin_corners {
-            let corners = [DVec2::ZERO, DVec2::new(canvas.x, 0.0), DVec2::new(0.0, canvas.y), canvas];
-            a.extend(corners);
-            b.extend(corners);
-        }
+        let (a, b, placement) = canvas_points(spec, size_a, size_b);
         let shape: Vec<DVec2> = a.iter().zip(&b).map(|(a, b)| a.lerp(*b, f64::from(t_warp))).collect();
         let [to_a, to_b] = ThinPlateSpline::fit(&shape, [&a, &b], spec.lambda).ok_or(MorphError::Unsolvable)?;
         Ok(Self {
@@ -74,6 +66,41 @@ impl MorphWarps {
     /// Folds in the warps of A and of B.
     pub fn folds(&self) -> [FoldReport; 2] {
         [self.to_a.folds(), self.to_b.folds()]
+    }
+}
+
+/// All points of A and of B on the canvas, pinned ones included.
+fn canvas_points(
+    spec: &MorphSpec,
+    size_a: (usize, usize),
+    size_b: (usize, usize),
+) -> (Vec<DVec2>, Vec<DVec2>, Placement) {
+    let canvas = DVec2::new(size_a.0 as f64, size_a.1 as f64);
+    let placement = Placement::new(canvas, DVec2::new(size_b.0 as f64, size_b.1 as f64), spec.fit);
+    let (mut a, mut b): (Vec<_>, Vec<_>) =
+        spec.pairs.iter().filter(|p| p.enabled).map(|p| (p.a, placement.to_canvas(p.b))).unzip();
+    let pinned = spec.pin.points(canvas);
+    a.extend(&pinned);
+    b.extend(&pinned);
+    (a, b, placement)
+}
+
+/// Where the current points say that `p`, a position in the image `from`, lies in the other image.
+/// A starting place for a new point pair.
+pub fn counterpart(
+    spec: &MorphSpec,
+    size_a: (usize, usize),
+    size_b: (usize, usize),
+    from: Side,
+    p: DVec2,
+) -> Result<DVec2, MorphError> {
+    let (a, b, placement) = canvas_points(spec, size_a, size_b);
+    let map = |from: &[DVec2], to: &[DVec2], p| {
+        ThinPlateSpline::fit(from, [to], spec.lambda).map(|[f]| f.map(p)).ok_or(MorphError::Unsolvable)
+    };
+    match from {
+        Side::A => Ok(placement.to_image(map(&a, &b, p)?)),
+        Side::B => map(&b, &a, placement.to_canvas(p)),
     }
 }
 

@@ -159,9 +159,9 @@ fn unusual_input_never_panics() {
     for (w, h) in [(1, 1), (1, 40), (W, H)] {
         let (a, b) = (noise(5, w, h), noise(6, 7, 3));
         for pairs in &cases {
-            for pin_corners in [true, false] {
+            for pin in [PinMode::None, PinMode::Corners, PinMode::Edges] {
                 for (fit, edge) in [(FitMode::Fill, EdgeMode::Clamp), (FitMode::Fit, EdgeMode::Transparent)] {
-                    let s = MorphSpec { pin_corners, fit, edge, ..spec(pairs) };
+                    let s = MorphSpec { pin, fit, edge, ..spec(pairs) };
                     let out = render(&a, &b, &s, MorphParams { filter: Filter::Bicubic, ..MorphParams::linked(0.5) });
                     let out = out.unwrap_or_else(|e| panic!("{pairs:?} {w}x{h}: {e}"));
                     assert!(out.pixels().iter().flatten().all(|v| v.is_finite()));
@@ -214,6 +214,36 @@ fn a_feature_travels_from_its_place_in_a_to_its_place_in_b() {
     assert!((centre / sum).distance(v(44.0, 30.0)) < 0.5, "centre at {}", centre / sum);
     // One full-strength disc, not two faded ones.
     assert!(out.clamped(44, 30)[0] > 0.99);
+}
+
+#[test]
+fn a_new_point_lands_where_the_other_points_suggest() {
+    // B is twice the size of A, with everything moved by (6, 4).
+    let (size_a, size_b) = ((W, H), (2 * W, 2 * H));
+    let to_b = |a: DVec2| a * 2.0 + v(6.0, 4.0);
+    let pairs: Vec<_> =
+        [v(10.0, 10.0), v(80.0, 12.0), v(40.0, 50.0), v(70.0, 55.0)].iter().map(|a| (*a, to_b(*a))).collect();
+    let s = MorphSpec { pin: PinMode::None, ..spec(&pairs) };
+    let p = v(33.0, 21.0);
+    assert!(counterpart(&s, size_a, size_b, Side::A, p).unwrap().distance(to_b(p)) < 1e-6);
+    assert!(counterpart(&s, size_a, size_b, Side::B, to_b(p)).unwrap().distance(p) < 1e-6);
+    // Without points, the images just lie on each other.
+    assert!(counterpart(&spec(&[]), size_a, size_b, Side::A, p).unwrap().distance(p * 2.0) < 1e-6);
+}
+
+#[test]
+fn pinned_edges_keep_the_frame_straight() {
+    let s = spec(&[(v(30.0, 32.0), v(60.0, 32.0)), (v(35.0, 20.0), v(65.0, 24.0))]);
+    let bend = |pin| {
+        let (from, to): (Vec<_>, Vec<_>) = {
+            let s = MorphSpec { pin, ..s.clone() };
+            let along: Vec<_> = (0..=50).map(|i| v(i as f64 / 50.0 * W as f64, 0.0)).collect();
+            let to = along.iter().map(|p| counterpart(&s, (W, H), (W, H), Side::A, *p).unwrap()).collect();
+            (along, to)
+        };
+        from.iter().zip(&to).map(|(p, q)| p.distance(*q)).fold(0.0, f64::max)
+    };
+    assert!(bend(PinMode::Edges) < 0.1 * bend(PinMode::Corners), "{}", bend(PinMode::Edges));
 }
 
 #[test]

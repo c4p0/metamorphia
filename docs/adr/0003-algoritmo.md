@@ -15,6 +15,6 @@ factorización. El campo se evalúa en una rejilla y se interpola.
 
 **Límites conocidos**
 - TPS puede plegar la imagen; `MorphWarps::folds` lo detecta y la CLI avisa.
-- Solo se fijan las esquinas: los bordes se curvan y se ve una franja repetida. Fijar los bordes en la Fase 1.
+- Por defecto se fijan 8 tramos por lado (`PinMode::Edges`). Con solo las esquinas, los bordes se curvan y se ve una franja repetida.
 - Al reducir mucho una zona no hay filtrado y puede aparecer aliasing.
 - Los perfiles ICC se ignoran.
