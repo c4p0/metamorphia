@@ -1,0 +1,25 @@
+# MetaMorphia
+
+Point-driven image morphing in Rust: mark matching features in two images and render the
+in-between frames. Early development: a library, a command-line renderer and an OpenFX loading test.
+
+```sh
+cargo run --release -p metamorphia-cli -- render a.png b.png --points points.mmph.json --frames 25 --out out
+```
+
+A points file, in pixels from the top left of each image:
+
+```json
+{
+  "schema_version": 1,
+  "spec": { "pairs": [{ "id": 0, "a": [210, 190], "b": [330, 220] }] }
+}
+```
+
+- `crates/metamorphia-core`: control points, thin-plate-spline warp, blend.
+- `crates/metamorphia-io`: PNG, JPEG, TIFF and EXR files, project files.
+- `crates/metamorphia-ofx`: OpenFX plug-in. Build its bundle with `cargo xtask bundle-ofx` and test
+  it in a real host with `tests/natron/smoke.sh <Natron folder>`.
+- `docs/adr`: design decisions.
+
+The licence is not decided yet: all rights reserved for now.

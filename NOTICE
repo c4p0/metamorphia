@@ -1,0 +1,7 @@
+MetaMorphia
+
+crates/metamorphia-ofx/openfx-1.5.1 holds headers of the OpenFX API 1.5.1
+(https://github.com/AcademySoftwareFoundation/openfx), and
+crates/metamorphia-ofx/src/sys.rs is generated from them.
+Copyright OpenFX and contributors to the OpenFX project, BSD-3-Clause; see the
+licence file next to the headers.
