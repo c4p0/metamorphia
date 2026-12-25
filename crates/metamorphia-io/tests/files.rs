@@ -94,11 +94,45 @@ fn all_eight_exif_orientations_load_upright() {
 fn projects_survive_a_round_trip_and_newer_ones_are_refused() {
     let pair = PointPair { id: 4, a: DVec2::new(1.5, 2.0), b: DVec2::new(-3.0, 0.1), enabled: false };
     let mut project = Project::new(MorphSpec { pairs: vec![pair], lambda: 0.2, ..Default::default() });
-    project.image_a = Some("face.png".into());
     let path = temp("p.mmph.json");
+    project.image_a = Some(path.with_file_name("face.png"));
+    project.image_b = Some("/elsewhere/b.png".into());
     project.save(&path).unwrap();
     assert_eq!(Project::load(&path).unwrap(), project);
+    // The folder can move: the image next to the project is stored by name.
+    assert!(std::fs::read_to_string(&path).unwrap().contains(r#""image_a": "face.png""#));
 
     std::fs::write(&path, r#"{"schema_version": 99, "something": "else"}"#).unwrap();
     assert!(matches!(Project::load(&path), Err(Error::Version { found: 99, .. })));
+}
+
+#[test]
+fn a_sequence_runs_from_a_to_b_and_can_stop() {
+    let a = Image::from_fn(8, 6, |x, _| [x as f32 / 7.0, 0.0, 0.0, 1.0]).unwrap();
+    let b = Image::from_fn(8, 6, |_, y| [0.0, y as f32 / 5.0, 0.0, 1.0]).unwrap();
+    let folder = temp("sequence");
+    let _ = std::fs::remove_dir_all(&folder);
+    let sequence = Sequence { folder, frames: 4, format: Format::Exr };
+    assert!(!sequence.exists());
+    let mut positions = Vec::new();
+    assert!(
+        sequence
+            .export(&a, &b, &MorphSpec::default(), |frame| {
+                positions.push(frame.t);
+                true
+            })
+            .unwrap()
+    );
+    assert_eq!((positions[0], positions[3], positions.len()), (0.0, 1.0, 4));
+    assert!(sequence.exists());
+    assert_eq!(load(&sequence.path(0)).unwrap(), a);
+    assert_eq!(load(&sequence.path(3)).unwrap(), b);
+
+    let mut written = 0;
+    let finished = sequence.export(&a, &b, &MorphSpec::default(), |_| {
+        written += 1;
+        written < 2
+    });
+    assert!(!finished.unwrap());
+    assert_eq!(written, 2);
 }

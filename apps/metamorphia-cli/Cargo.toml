@@ -8,7 +8,6 @@ publish.workspace = true
 
 [dependencies]
 clap.workspace = true
-metamorphia-core.workspace = true
 metamorphia-io.workspace = true
 
 [lints]

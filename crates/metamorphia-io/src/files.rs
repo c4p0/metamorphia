@@ -14,6 +14,14 @@ pub enum Format {
 }
 
 impl Format {
+    pub fn extension(self) -> &'static str {
+        match self {
+            Self::Png16 => "png",
+            Self::Tiff16 => "tif",
+            Self::Exr => "exr",
+        }
+    }
+
     pub fn from_path(path: &Path) -> Option<Self> {
         match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
             "png" => Some(Self::Png16),

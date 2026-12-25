@@ -7,10 +7,12 @@
 mod color;
 mod files;
 mod project;
+mod sequence;
 
 pub use color::{linear_to_srgb, srgb_to_linear};
 pub use files::{Format, load, save};
 pub use project::{Project, SCHEMA_VERSION};
+pub use sequence::{Frame, Sequence};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -20,6 +22,8 @@ pub enum Error {
     Image { path: String, source: image::ImageError },
     #[error("{path}: {source}")]
     Json { path: String, source: serde_json::Error },
+    #[error(transparent)]
+    Morph(#[from] metamorphia_core::MorphError),
     #[error("{path}: the image is empty")]
     Empty { path: String },
     #[error("{0}: can't write this file type; use .png, .tif or .exr")]
