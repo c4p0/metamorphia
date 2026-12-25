@@ -18,8 +18,13 @@ jobs:
       - run: cargo test --workspace --locked
         env:
           METAMORPHIA_REQUIRE_GPU: 1
-      - run: cargo bench --workspace --no-run --locked
       - run: cargo xtask bundle-ofx
+  benches:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo bench -p metamorphia-core -p metamorphia-gpu --benches --no-run --locked
   msrv:
     runs-on: ubuntu-latest
     steps:
