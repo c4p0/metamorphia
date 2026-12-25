@@ -38,8 +38,8 @@ pub enum MorphError {
 #[derive(Clone, Debug)]
 pub struct MorphWarps {
     to_a: Lattice,
+    /// Straight to image B's own pixels.
     to_b: Lattice,
-    placement: Placement,
 }
 
 impl MorphWarps {
@@ -58,9 +58,13 @@ impl MorphWarps {
         let [to_a, to_b] = ThinPlateSpline::fit(&shape, [&a, &b], spec.lambda).ok_or(MorphError::Unsolvable)?;
         Ok(Self {
             to_a: Lattice::new(&to_a, size_a.0, size_a.1, step),
-            to_b: Lattice::new(&to_b, size_a.0, size_a.1, step),
-            placement,
+            to_b: Lattice::new(&to_b, size_a.0, size_a.1, step).then(|p| placement.to_image(p)),
         })
+    }
+
+    /// The lattices that map the canvas to the pixels of A and of B.
+    pub fn lattices(&self) -> [&Lattice; 2] {
+        [&self.to_a, &self.to_b]
     }
 
     /// Folds in the warps of A and of B.
@@ -112,18 +116,21 @@ pub fn render(a: &Image, b: &Image, spec: &MorphSpec, params: MorphParams) -> Re
     }
     let size = (a.width(), a.height());
     let warps = MorphWarps::new(spec, size, (b.width(), b.height()), params.t_warp, params.lattice_step)?;
-    let image = Image::from_fn(size.0, size.1, |x, y| {
-        let p = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
-        let ca = || sample(a, warps.to_a.map(p), params.filter, spec.edge);
-        let cb = || sample(b, warps.placement.to_image(warps.to_b.map(p)), params.filter, spec.edge);
-        if blend == 0.0 {
-            ca()
-        } else if blend == 1.0 {
-            cb()
-        } else {
-            let (ca, cb) = (ca(), cb());
-            std::array::from_fn(|c| ca[c] * (1.0 - blend) + cb[c] * blend)
+    Ok(Image::from_rows(size.0, size.1, |y, row| {
+        let y = y as f64 + 0.5;
+        // An image that doesn't show isn't sampled: the ends of the morph are exact.
+        if blend < 1.0 {
+            let line = warps.to_a.line(y);
+            for (x, out) in row.iter_mut().enumerate() {
+                *out = sample(a, line.map(x as f64 + 0.5), params.filter, spec.edge);
+            }
         }
-    });
-    Ok(image.expect("image A isn't empty"))
+        if blend > 0.0 {
+            let line = warps.to_b.line(y);
+            for (x, out) in row.iter_mut().enumerate() {
+                let cb = sample(b, line.map(x as f64 + 0.5), params.filter, spec.edge);
+                *out = if blend == 1.0 { cb } else { std::array::from_fn(|c| out[c] * (1.0 - blend) + cb[c] * blend) };
+            }
+        }
+    }))
 }

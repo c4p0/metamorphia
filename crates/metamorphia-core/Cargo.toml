@@ -11,8 +11,16 @@ serde = ["dep:serde", "glam/serde"]
 
 [dependencies]
 glam.workspace = true
+rayon.workspace = true
 serde = { workspace = true, optional = true }
 thiserror.workspace = true
 
 [lints]
 workspace = true
+
+[dev-dependencies]
+criterion.workspace = true
+
+[[bench]]
+name = "morph"
+harness = false

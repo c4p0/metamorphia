@@ -1,3 +1,5 @@
+use rayon::prelude::*;
+
 /// Linear-light, premultiplied RGBA image, rows from top to bottom.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
@@ -35,6 +37,14 @@ impl Image {
             }
         }
         Self::new(width, height, pixels)
+    }
+
+    /// Builds an image row by row on all threads. `fill` gets the row number and its pixels, and
+    /// has to write finite values.
+    pub(crate) fn from_rows(width: usize, height: usize, fill: impl Fn(usize, &mut [[f32; 4]]) + Sync) -> Self {
+        let mut pixels = vec![[0.0; 4]; width * height];
+        pixels.par_chunks_exact_mut(width).enumerate().for_each(|(y, row)| fill(y, row));
+        Self { width, height, pixels }
     }
 
     pub fn width(&self) -> usize {

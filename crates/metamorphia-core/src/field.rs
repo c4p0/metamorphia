@@ -1,7 +1,8 @@
 use glam::DVec2;
+use rayon::prelude::*;
 
 /// A map from output positions to source positions.
-pub trait WarpField {
+pub trait WarpField: Sync {
     fn map(&self, p: DVec2) -> DVec2;
 }
 
@@ -39,11 +40,46 @@ impl Lattice {
         let step = step.max(1);
         let cols = width.div_ceil(step) + 1;
         let rows = height.div_ceil(step) + 1;
-        let nodes = (0..rows)
-            .flat_map(|j| (0..cols).map(move |i| DVec2::new((i * step) as f64, (j * step) as f64)))
-            .map(|p| field.map(p))
-            .collect();
+        let mut nodes = vec![DVec2::ZERO; cols * rows];
+        nodes.par_chunks_exact_mut(cols).enumerate().for_each(|(j, row)| {
+            for (i, node) in row.iter_mut().enumerate() {
+                *node = field.map(DVec2::new((i * step) as f64, (j * step) as f64));
+            }
+        });
         Self { step: step as f64, cols, rows, nodes }
+    }
+
+    /// Distance between nodes in pixels.
+    pub fn step(&self) -> usize {
+        self.step as usize
+    }
+
+    /// Nodes per row and number of rows.
+    pub fn size(&self) -> (usize, usize) {
+        (self.cols, self.rows)
+    }
+
+    /// Source positions at the cell corners, row by row.
+    pub fn nodes(&self) -> &[DVec2] {
+        &self.nodes
+    }
+
+    /// Applies an affine map to every source position.
+    pub(crate) fn then(mut self, f: impl Fn(DVec2) -> DVec2) -> Self {
+        for node in &mut self.nodes {
+            *node = f(*node);
+        }
+        self
+    }
+
+    /// The field along the horizontal line at `y`.
+    pub(crate) fn line(&self, y: f64) -> Line {
+        let g = y / self.step;
+        let j = (g.max(0.0) as usize).min(self.rows - 2);
+        let v = g - j as f64;
+        let row = |j: usize| &self.nodes[j * self.cols..(j + 1) * self.cols];
+        let nodes = row(j).iter().zip(row(j + 1)).map(|(top, bottom)| top.lerp(*bottom, v)).collect();
+        Line { inv_step: 1.0 / self.step, nodes }
     }
 
     pub fn folds(&self) -> FoldReport {
@@ -73,15 +109,22 @@ impl Lattice {
     }
 }
 
+/// One line of a [`Lattice`], quick to evaluate for many positions.
+pub(crate) struct Line {
+    inv_step: f64,
+    nodes: Vec<DVec2>,
+}
+
+impl Line {
+    pub fn map(&self, x: f64) -> DVec2 {
+        let g = x * self.inv_step;
+        let i = (g as usize).min(self.nodes.len() - 2);
+        self.nodes[i].lerp(self.nodes[i + 1], g - i as f64)
+    }
+}
+
 impl WarpField for Lattice {
     fn map(&self, p: DVec2) -> DVec2 {
-        let g = p / self.step;
-        let i = (g.x.max(0.0) as usize).min(self.cols - 2);
-        let j = (g.y.max(0.0) as usize).min(self.rows - 2);
-        let (u, v) = (g.x - i as f64, g.y - j as f64);
-        let k = j * self.cols + i;
-        let top = self.nodes[k].lerp(self.nodes[k + 1], u);
-        let bottom = self.nodes[k + self.cols].lerp(self.nodes[k + self.cols + 1], u);
-        top.lerp(bottom, v)
+        self.line(p.y).map(p.x)
     }
 }
