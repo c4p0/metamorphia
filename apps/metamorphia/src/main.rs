@@ -14,7 +14,7 @@ fn main() -> eframe::Result {
         "MetaMorphia",
         options,
         Box::new(|cc| {
-            let mut app = metamorphia::App::new(&cc.egui_ctx);
+            let mut app = metamorphia::App::new(&cc.egui_ctx, cc.wgpu_render_state.as_ref());
             app.open_files(files);
             Ok(Box::new(app))
         }),

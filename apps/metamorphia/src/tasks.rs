@@ -41,6 +41,7 @@ pub struct Tasks {
     ctx: egui::Context,
     sender: Sender<Message>,
     receiver: Receiver<Message>,
+    proxy_side: usize,
 }
 
 /// An export in progress.
@@ -51,9 +52,9 @@ pub struct Export {
 }
 
 impl Tasks {
-    pub fn new(ctx: &egui::Context) -> Self {
+    pub fn new(ctx: &egui::Context, proxy_side: usize) -> Self {
         let (sender, receiver) = channel();
-        Self { ctx: ctx.clone(), sender, receiver }
+        Self { ctx: ctx.clone(), sender, receiver, proxy_side }
     }
 
     pub fn next(&self) -> Option<Message> {
@@ -99,9 +100,11 @@ impl Tasks {
     }
 
     pub fn load_image(&self, side: Side, path: PathBuf) {
+        let proxy_side = self.proxy_side;
         let max_side = self.ctx.input(|i| i.max_texture_side);
         self.spawn(move || {
-            let picture = load(&path).map(|i| Box::new(Picture::new(i, max_side))).map_err(|e| e.to_string());
+            let picture =
+                load(&path).map(|i| Box::new(Picture::new(i, proxy_side, max_side))).map_err(|e| e.to_string());
             Message::Loaded(side, path, picture)
         });
     }

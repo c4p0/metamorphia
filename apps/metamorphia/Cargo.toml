@@ -9,9 +9,11 @@ publish.workspace = true
 [dependencies]
 eframe.workspace = true
 metamorphia-core.workspace = true
+metamorphia-gpu.workspace = true
 metamorphia-io.workspace = true
 pollster.workspace = true
 rfd.workspace = true
+wgpu.workspace = true
 
 [dev-dependencies]
 egui_kittest = { workspace = true, features = ["wgpu"] }

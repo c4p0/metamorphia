@@ -13,7 +13,12 @@ jobs:
       - run: rustup toolchain install stable --profile minimal --component rustfmt,clippy && rustup default stable
       - run: cargo fmt --check
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # A software GPU, so that the GPU tests run.
+      - run: sudo apt-get update && sudo apt-get install -y mesa-vulkan-drivers
       - run: cargo test --workspace --locked
+        env:
+          METAMORPHIA_REQUIRE_GPU: 1
+      - run: cargo bench --workspace --no-run --locked
       - run: cargo xtask bundle-ofx
   msrv:
     runs-on: ubuntu-latest

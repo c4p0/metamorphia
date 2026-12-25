@@ -3,9 +3,12 @@ use std::{
     sync::atomic::Ordering,
 };
 
-use eframe::egui::{
-    self, Align, Color32, ComboBox, Context, Key, KeyboardShortcut, Layout, Modal, Modifiers, Panel, Rect, RichText,
-    Slider, TextureHandle, TextureOptions, Ui, UiBuilder, ViewportCommand, vec2,
+use eframe::{
+    egui::{
+        self, Align, Color32, ComboBox, Context, Key, KeyboardShortcut, Layout, Modal, Modifiers, Panel, Rect,
+        RichText, Slider, TextureHandle, TextureId, TextureOptions, Ui, UiBuilder, ViewportCommand, vec2,
+    },
+    egui_wgpu::RenderState,
 };
 use metamorphia_core::{DVec2, EdgeMode, FitMode, MorphSpec, PinMode, Side, counterpart};
 use metamorphia_io::{Format, Sequence};
@@ -13,8 +16,8 @@ use metamorphia_io::{Format, Sequence};
 use crate::{
     canvas::{self, Event, View},
     document::Document,
-    picture::Picture,
-    preview::{Previewer, Request},
+    picture::{CPU_PROXY_SIDE, GPU_PROXY_SIDE, Picture},
+    preview::{Frame, Previewer, Request},
     tasks::{Export, Message, Purpose, Tasks},
 };
 
@@ -52,6 +55,12 @@ struct Source {
     texture: TextureHandle,
 }
 
+/// The preview on screen.
+enum Shown {
+    Cpu(TextureHandle),
+    Gpu(TextureId, [usize; 2]),
+}
+
 pub struct App {
     tasks: Tasks,
     previewer: Previewer,
@@ -67,7 +76,11 @@ pub struct App {
     t_blend: Option<f32>,
     /// Playback direction, while playing.
     playing: Option<f32>,
-    result: Option<TextureHandle>,
+    /// The device for GPU previews.
+    gpu: Option<RenderState>,
+    result: Option<Shown>,
+    /// The place in egui's textures that GPU previews are shown through.
+    gpu_texture: Option<TextureId>,
     folded: bool,
     export: Option<Export>,
     sequence_window: bool,
@@ -81,10 +94,16 @@ pub struct App {
 const SECONDS_PER_PASS: f32 = 2.0;
 
 impl App {
-    pub fn new(ctx: &Context) -> Self {
+    /// Previews run on `gpu` if there is one, else on the CPU.
+    pub fn new(ctx: &Context, gpu: Option<&RenderState>) -> Self {
+        // A software GPU is slower than our own CPU code.
+        let gpu = gpu.filter(|g| g.adapter.get_info().device_type != wgpu::DeviceType::Cpu);
+        let proxy_side = if gpu.is_some() { GPU_PROXY_SIDE } else { CPU_PROXY_SIDE };
         Self {
-            tasks: Tasks::new(ctx),
-            previewer: Previewer::new(ctx),
+            tasks: Tasks::new(ctx, proxy_side),
+            previewer: Previewer::new(ctx, gpu),
+            gpu: gpu.cloned(),
+            gpu_texture: None,
             document: Document::default(),
             sources: [None, None],
             loading: [None, None],
@@ -300,14 +319,32 @@ impl App {
         match self.previewer.newest() {
             Some(Ok(rendered)) if self.sources.iter().all(Option::is_some) => {
                 self.folded = rendered.folded;
-                match &mut self.result {
-                    Some(texture) => texture.set(rendered.image, TextureOptions::LINEAR),
-                    None => self.result = Some(ctx.load_texture("result", rendered.image, TextureOptions::LINEAR)),
+                match (rendered.picture, &mut self.result) {
+                    (Frame::Cpu(image), Some(Shown::Cpu(texture))) => texture.set(image, TextureOptions::LINEAR),
+                    (Frame::Cpu(image), _) => {
+                        self.result = Some(Shown::Cpu(ctx.load_texture("result", image, TextureOptions::LINEAR)));
+                    }
+                    (Frame::Gpu(texture), _) => self.show_gpu(&texture),
                 }
             }
             Some(Err(e)) => self.status = Err(e),
             _ => {}
         }
+    }
+
+    fn show_gpu(&mut self, texture: &wgpu::Texture) {
+        let Some(gpu) = &self.gpu else { return };
+        let view = texture.create_view(&Default::default());
+        let mut renderer = gpu.renderer.write();
+        let id = match self.gpu_texture {
+            Some(id) => {
+                renderer.update_egui_texture_from_wgpu_texture(&gpu.device, &view, wgpu::FilterMode::Linear, id);
+                id
+            }
+            None => renderer.register_native_texture(&gpu.device, &view, wgpu::FilterMode::Linear),
+        };
+        self.gpu_texture = Some(id);
+        self.result = Some(Shown::Gpu(id, [texture.width() as usize, texture.height() as usize]));
     }
 
     fn picked(&mut self, purpose: Purpose, path: PathBuf) {
@@ -634,9 +671,12 @@ impl App {
         ui.horizontal(|ui| ui.strong("Morph"));
         let rect = ui.available_rect_before_wrap();
         ui.painter().rect_filled(rect, 2.0, Color32::from_gray(24));
-        if let Some(texture) = &self.result {
-            canvas::show_fitted(ui, rect, texture.id(), texture.resolution_vec2());
-        }
+        let (id, [w, h]) = match &self.result {
+            Some(Shown::Cpu(texture)) => (texture.id(), texture.resolution()),
+            Some(Shown::Gpu(id, size)) => (*id, *size),
+            None => return,
+        };
+        canvas::show_fitted(ui, rect, id, vec2(w as f32, h as f32));
     }
 
     fn play(&mut self, ctx: &Context) {
@@ -738,7 +778,15 @@ impl App {
 
     /// The preview on screen, for tests.
     pub fn result_size(&self) -> Option<[usize; 2]> {
-        self.result.as_ref().map(TextureHandle::resolution)
+        self.result.as_ref().map(|shown| match shown {
+            Shown::Cpu(texture) => texture.resolution(),
+            Shown::Gpu(_, size) => *size,
+        })
+    }
+
+    /// Whether the preview on screen came from the GPU.
+    pub fn is_on_gpu(&self) -> bool {
+        matches!(self.result, Some(Shown::Gpu(..)))
     }
 }
 

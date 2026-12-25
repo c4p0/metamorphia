@@ -1861,9 +1861,11 @@ dependencies = [
  "eframe",
  "egui_kittest",
  "metamorphia-core",
+ "metamorphia-gpu",
  "metamorphia-io",
  "pollster 0.4.0",
  "rfd",
+ "wgpu",
 ]
 
 [[package]]
@@ -1883,6 +1885,18 @@ dependencies = [
  "rayon",
  "serde",
  "thiserror 2.0.24",
+]
+
+[[package]]
+name = "metamorphia-gpu"
+version = "0.0.1"
+dependencies = [
+ "bytemuck",
+ "criterion",
+ "metamorphia-core",
+ "pollster 0.4.0",
+ "thiserror 2.0.24",
+ "wgpu",
 ]
 
 [[package]]

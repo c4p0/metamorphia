@@ -28,9 +28,10 @@ A points file, in pixels from the top left of each image:
 
 - `apps/metamorphia`: the desktop app. `apps/metamorphia-cli`: the command-line renderer.
 - `crates/metamorphia-core`: control points, thin-plate-spline warp, blend.
+- `crates/metamorphia-gpu`: the same render on the GPU, for previews.
 - `crates/metamorphia-io`: PNG, JPEG, TIFF and EXR files, project files.
 - `crates/metamorphia-ofx`: OpenFX plug-in. Build its bundle with `cargo xtask bundle-ofx` and test
   it in a real host with `tests/natron/smoke.sh <Natron folder>`.
-- `docs/adr`: design decisions.
+- `docs/adr`: design decisions. `docs/rendimiento.md`: benchmark results.
 
 The licence is not decided yet: all rights reserved for now.

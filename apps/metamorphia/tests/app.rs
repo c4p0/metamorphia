@@ -2,10 +2,12 @@
 
 use std::{
     path::PathBuf,
+    sync::Arc,
     time::{Duration, Instant},
 };
 
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, pos2, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
 use egui_kittest::{Harness, kittest::Queryable};
 use metamorphia::{Action, App};
 use metamorphia_core::{DVec2, Image, MorphSpec, Side};
@@ -39,7 +41,7 @@ fn start() -> Ui {
     let mut ui = Harness::builder().with_size(vec2(1300.0, 600.0)).build_ui_state(
         |ui, app: &mut Option<App>| {
             let ctx = ui.ctx().clone();
-            app.get_or_insert_with(|| App::new(&ctx)).show(ui);
+            app.get_or_insert_with(|| App::new(&ctx, None)).show(ui);
         },
         None,
     );
@@ -207,24 +209,45 @@ fn a_bad_file_is_reported_and_changes_nothing() {
     assert_eq!(app(&mut ui).document().image(Side::A), Some(&dir.join("a.png")));
 }
 
-/// Writes a picture of the window to look at. Needs a GPU or a software Vulkan driver:
-/// cargo test -p metamorphia --test app -- --ignored screenshot
+/// Shows the same project with the CPU and with the GPU, compares the windows, and leaves the
+/// GPU's picture to look at. Needs a real GPU:
+/// cargo test -p metamorphia --test app -- --ignored gpu
 #[test]
-#[ignore = "makes a picture for people"]
-fn screenshot() {
-    let mut ui = match std::env::var_os("MM_PROJECT") {
-        Some(project) => {
-            let mut ui = start();
-            app(&mut ui).open_project(project.into());
-            wait(&mut ui, "project", |a| !a.is_busy() && a.result_size().is_some());
-            ui
-        }
-        None => with_images(&folder("screenshot")),
+#[ignore = "needs a GPU"]
+fn the_gpu_preview_looks_like_the_cpu_preview() {
+    let dir = folder("gpu");
+    let files = match std::env::var_os("MM_PROJECT") {
+        Some(project) => vec![project.into()],
+        None => vec![dir.join("a.png"), dir.join("b.png")],
     };
-    let target = ui.get_by_label("Canvas A").rect().min + (pos2(30.0, 30.0) - Pos2::ZERO);
-    ui.event(Event::PointerMoved(target));
-    ui.run_steps(3);
+    let shot = |gpu: bool| {
+        let files = files.clone();
+        // The harness would pick a software GPU, which the app doesn't use.
+        let mut setup = WgpuSetupCreateNew::without_display_handle();
+        setup.native_adapter_selector = Some(Arc::new(|adapters, _| {
+            let real = |a: &&wgpu::Adapter| a.get_info().device_type == wgpu::DeviceType::DiscreteGpu;
+            adapters.iter().find(real).cloned().ok_or("no discrete GPU".into())
+        }));
+        let builder = Harness::builder().with_size(vec2(1300.0, 600.0)).wgpu_setup(WgpuSetup::CreateNew(setup));
+        let mut ui = builder.build_eframe(|cc| {
+            let mut app = App::new(&cc.egui_ctx, cc.wgpu_render_state.as_ref().filter(|_| gpu));
+            app.open_files(files);
+            app
+        });
+        let start = Instant::now();
+        while ui.state().is_busy() || ui.state().result_size().is_none() {
+            assert!(start.elapsed() < Duration::from_secs(20), "{:?}", ui.state().status());
+            std::thread::sleep(Duration::from_millis(5));
+            ui.step();
+        }
+        ui.run_steps(3);
+        assert_eq!(ui.state().is_on_gpu(), gpu);
+        ui.render().unwrap()
+    };
+    let (cpu, gpu) = (shot(false), shot(true));
     let path = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("screenshot.png");
-    ui.render().unwrap().save(&path).unwrap();
+    gpu.save(&path).unwrap();
     println!("{}", path.display());
+    let worst = cpu.as_raw().iter().zip(gpu.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
+    assert!(worst <= 3, "the windows differ by {worst} of 255");
 }

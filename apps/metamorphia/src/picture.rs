@@ -6,8 +6,9 @@ use eframe::egui::{Color32, ColorImage};
 use metamorphia_core::{DVec2, Image};
 use metamorphia_io::linear_to_srgb;
 
-/// Longest side of the copies that the preview works on.
-const PROXY_SIDE: usize = 960;
+/// Longest side of the copies that the preview works on, with and without a GPU.
+pub const GPU_PROXY_SIDE: usize = 1920;
+pub const CPU_PROXY_SIDE: usize = 960;
 
 /// A source image with what the interface needs from it.
 pub struct Picture {
@@ -18,12 +19,12 @@ pub struct Picture {
 }
 
 impl Picture {
-    pub fn new(image: Image, max_texture_side: usize) -> Self {
+    pub fn new(image: Image, proxy_side: usize, max_texture_side: usize) -> Self {
         let full = Arc::new(image);
         let limit = |side| {
             if full.width().max(full.height()) <= side { full.clone() } else { Arc::new(shrink(&full, side)) }
         };
-        let proxy = limit(PROXY_SIDE);
+        let proxy = limit(proxy_side);
         let screen = to_screen(&limit(max_texture_side.min(8192)));
         Self { full, proxy, screen }
     }
