@@ -1,6 +1,11 @@
 [licenses]
 allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Unicode-3.0", "CC0-1.0", "0BSD"]
 
+# egui's built-in fonts.
+[[licenses.exceptions]]
+crate = "epaint_default_fonts"
+allow = ["OFL-1.1", "Ubuntu-font-1.0"]
+
 # Our own crates have no licence yet; `publish = false` marks them as private.
 [licenses.private]
 ignore = true
