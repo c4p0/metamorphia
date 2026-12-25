@@ -1,0 +1,102 @@
+use glam::DVec2;
+
+use crate::{
+    Image, Lattice, WarpField,
+    field::FoldReport,
+    points::{MorphSpec, Placement},
+    sample::{Filter, sample},
+    tps::ThinPlateSpline,
+};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MorphParams {
+    /// Shape: 0 is A's, 1 is B's.
+    pub t_warp: f32,
+    /// Colour: 0 is A's, 1 is B's.
+    pub t_blend: f32,
+    pub filter: Filter,
+    /// Cell size of the warp lattice in pixels, see [`Lattice::DEFAULT_STEP`].
+    pub lattice_step: usize,
+}
+
+impl MorphParams {
+    /// Shape and colour at the same position.
+    pub fn linked(t: f32) -> Self {
+        Self { t_warp: t, t_blend: t, filter: Filter::default(), lattice_step: Lattice::DEFAULT_STEP }
+    }
+}
+
+#[derive(Debug, thiserror::Error, PartialEq, Eq)]
+pub enum MorphError {
+    #[error("the morph position must be between 0 and 1")]
+    Position,
+    #[error("the control points can't be solved: check for non-finite values or a negative smoothing")]
+    Unsolvable,
+}
+
+/// The two fields of one morph position, on the canvas (image A's size).
+#[derive(Clone, Debug)]
+pub struct MorphWarps {
+    to_a: Lattice,
+    to_b: Lattice,
+    placement: Placement,
+}
+
+impl MorphWarps {
+    pub fn new(
+        spec: &MorphSpec,
+        size_a: (usize, usize),
+        size_b: (usize, usize),
+        t_warp: f32,
+        step: usize,
+    ) -> Result<Self, MorphError> {
+        if !(0.0..=1.0).contains(&t_warp) {
+            return Err(MorphError::Position);
+        }
+        let canvas = DVec2::new(size_a.0 as f64, size_a.1 as f64);
+        let placement = Placement::new(canvas, DVec2::new(size_b.0 as f64, size_b.1 as f64), spec.fit);
+        let (mut a, mut b): (Vec<_>, Vec<_>) =
+            spec.pairs.iter().filter(|p| p.enabled).map(|p| (p.a, placement.to_canvas(p.b))).unzip();
+        if spec.pin_corners {
+            let corners = [DVec2::ZERO, DVec2::new(canvas.x, 0.0), DVec2::new(0.0, canvas.y), canvas];
+            a.extend(corners);
+            b.extend(corners);
+        }
+        let shape: Vec<DVec2> = a.iter().zip(&b).map(|(a, b)| a.lerp(*b, f64::from(t_warp))).collect();
+        let [to_a, to_b] = ThinPlateSpline::fit(&shape, [&a, &b], spec.lambda).ok_or(MorphError::Unsolvable)?;
+        Ok(Self {
+            to_a: Lattice::new(&to_a, size_a.0, size_a.1, step),
+            to_b: Lattice::new(&to_b, size_a.0, size_a.1, step),
+            placement,
+        })
+    }
+
+    /// Folds in the warps of A and of B.
+    pub fn folds(&self) -> [FoldReport; 2] {
+        [self.to_a.folds(), self.to_b.folds()]
+    }
+}
+
+/// Renders one position of the morph. The result has image A's size.
+pub fn render(a: &Image, b: &Image, spec: &MorphSpec, params: MorphParams) -> Result<Image, MorphError> {
+    let blend = params.t_blend;
+    if !(0.0..=1.0).contains(&blend) {
+        return Err(MorphError::Position);
+    }
+    let size = (a.width(), a.height());
+    let warps = MorphWarps::new(spec, size, (b.width(), b.height()), params.t_warp, params.lattice_step)?;
+    let image = Image::from_fn(size.0, size.1, |x, y| {
+        let p = DVec2::new(x as f64 + 0.5, y as f64 + 0.5);
+        let ca = || sample(a, warps.to_a.map(p), params.filter, spec.edge);
+        let cb = || sample(b, warps.placement.to_image(warps.to_b.map(p)), params.filter, spec.edge);
+        if blend == 0.0 {
+            ca()
+        } else if blend == 1.0 {
+            cb()
+        } else {
+            let (ca, cb) = (ca(), cb());
+            std::array::from_fn(|c| ca[c] * (1.0 - blend) + cb[c] * blend)
+        }
+    });
+    Ok(image.expect("image A isn't empty"))
+}
