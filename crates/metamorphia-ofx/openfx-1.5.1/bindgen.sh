@@ -2,7 +2,7 @@
 # Regenerates ../src/sys.rs. Needs bindgen (cargo install bindgen-cli --locked) and libclang.
 set -eu
 cd "$(dirname "$0")"
-printf '#include "ofxImageEffect.h"\n#include "ofxGPURender.h"\n#include "ofxPixels.h"\n' > wrapper.h
+printf '#include "ofxImageEffect.h"\n#include "ofxGPURender.h"\n#include "ofxPixels.h"\n#include "ofxDrawSuite.h"\n' > wrapper.h
 trap 'rm -f wrapper.h' EXIT
 "${BINDGEN:-bindgen}" wrapper.h --output ../src/sys.rs \
   --allowlist-item '(k?Ofx|OFX).*' --blocklist-function '.*' --generate-cstr --no-doc-comments --no-layout-tests \

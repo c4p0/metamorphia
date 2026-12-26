@@ -28,7 +28,7 @@ for frame, value in ((1, right + 60), (3, right)):
     point.setValueAtTime(value, frame, 0)
     point.setInterpolationAtTime(frame, linear, 0)
 
-out = app.createWriter(work + "/natron.####.exr")
+out = app.createWriter(work + "/host.####.exr")
 out.setScriptName("Out")
 out.connectInput(0, morph)
 app.saveProjectAs(work + "/saved.ntp")

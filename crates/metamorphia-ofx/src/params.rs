@@ -37,9 +37,14 @@ const FITS: [(FitMode, &CStr); 2] = [(FitMode::Fill, c"Fill"), (FitMode::Fit, c"
 const EDGES: [(EdgeMode, &CStr); 2] = [(EdgeMode::Clamp, c"Repeat edge"), (EdgeMode::Transparent, c"Transparent")];
 
 /// The parameter of pair `i`, counted from 0, in image A or B.
-fn point(side: Side, i: usize) -> CString {
+pub fn point(side: Side, i: usize) -> CString {
     let side = if side == Side::A { 'a' } else { 'b' };
     CString::new(format!("{side}{}", i + 1)).unwrap_or_default()
+}
+
+/// How the user sees that parameter.
+pub fn label(side: Side, i: usize) -> CString {
+    CString::new(point(side, i).to_string_lossy().to_uppercase()).unwrap_or_default()
 }
 
 /// Where an image lies: maps canonical positions to the image's own pixels and back.
@@ -145,18 +150,17 @@ pub fn define(params: ParamSet) -> Result<()> {
     choice(params, FIT, c"Fit B", c"How image B covers image A.", FITS.map(|f| f.1), 0)?;
     choice(params, EDGE, c"Outside the image", c"What shows where an image ends.", EDGES.map(|e| e.1), 0)?;
 
-    for (side, group, label) in [(Side::A, c"pointsA", c"Points in A"), (Side::B, c"pointsB", c"Points in B")] {
-        params.define(kOfxParamTypeGroup, group)?.set_string(kOfxPropLabel, 0, label)?;
+    for (side, group, title) in [(Side::A, c"pointsA", c"Points in A"), (Side::B, c"pointsB", c"Points in B")] {
+        params.define(kOfxParamTypeGroup, group)?.set_string(kOfxPropLabel, 0, title)?;
         for i in 0..PAIRS {
             let name = point(side, i);
             let p = params.define(kOfxParamTypeDouble2D, &name)?;
-            let label = CString::new(name.to_string_lossy().to_uppercase()).unwrap_or_default();
-            p.set_string(kOfxPropLabel, 0, &label)?;
+            p.set_string(kOfxPropLabel, 0, &label(side, i))?;
             p.set_string(kOfxParamPropParent, 0, group)?;
             p.set_string(kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeXYAbsolute)?;
             p.set_doubles(kOfxParamPropDefault, &[0.0, 0.0])?;
-            p.set_int(kOfxParamPropSecret, 1)?;
-            // Optional in OFX: not every host draws handles.
+            // Not hidden here but in every instance: Nuke never shows again what is declared as hidden.
+            // Optional in OFX. `overlay` draws the handles where the host refuses.
             let _ = p.set_int(kOfxParamPropUseHostOverlayHandle, 1);
         }
     }
@@ -221,6 +225,24 @@ fn parse_extra(text: &str) -> Option<Vec<Pair>> {
         return Some(Vec::new());
     }
     serde_json::from_str(text).ok().map(|v: Vec<[f64; 4]>| v.into_iter().map(|[a, b, c, d]| ([a, b], [c, d])).collect())
+}
+
+/// Whether the host accepted to draw the handles of the points.
+pub fn host_draws_handles(params: ParamSet) -> bool {
+    let wanted = params.properties(&point(Side::A, 0)).and_then(|p| p.int(kOfxParamPropUseHostOverlayHandle));
+    wanted.is_ok_and(|v| v != 0)
+}
+
+/// The points that the user wants to see, in canonical coordinates.
+pub fn handles(params: ParamSet, time: f64) -> Result<Vec<(Side, usize, DVec2)>> {
+    let (count, show) = (count(params, time)?, params.int(SHOW, time)?);
+    let sides = [(Side::A, show != 2), (Side::B, show != 1)];
+    sides
+        .into_iter()
+        .filter(|s| s.1)
+        .flat_map(|(side, _)| (0..count).map(move |i| (side, i)))
+        .map(|(side, i)| Ok((side, i, DVec2::from_array(params.double2(&point(side, i), time)?))))
+        .collect()
 }
 
 /// Lists the points in use, and only of the images that the user wants to see.

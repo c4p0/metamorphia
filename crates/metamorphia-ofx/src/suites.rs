@@ -5,6 +5,8 @@ use std::{
     ptr,
 };
 
+use metamorphia_core::DVec2;
+
 use crate::sys::*;
 
 /// An OFX status other than OK. The headers define these as casts, which bindgen skips.
@@ -23,6 +25,10 @@ impl Status {
     }
 }
 
+/// What `OfxPluginEntryPoint` points to.
+pub type EntryPoint =
+    unsafe extern "C" fn(*const c_char, *const c_void, OfxPropertySetHandle, OfxPropertySetHandle) -> OfxStatus;
+
 pub type Result<T> = std::result::Result<T, Status>;
 
 /// The suites this plug-in uses. The host keeps them alive until it unloads the plug-in.
@@ -32,6 +38,8 @@ pub struct Suites {
     property: &'static OfxPropertySuiteV1,
     parameter: &'static OfxParameterSuiteV1,
     message: Option<&'static OfxMessageSuiteV1>,
+    interact: Option<&'static OfxInteractSuiteV1>,
+    draw: Option<&'static OfxDrawSuiteV1>,
 }
 
 macro_rules! call {
@@ -66,6 +74,8 @@ impl Suites {
                     .as_ref()
                     .ok_or(Status::MISSING_HOST_FEATURE)?,
                 message: fetch(host.host, kOfxMessageSuite.as_ptr(), 1).cast::<OfxMessageSuiteV1>().as_ref(),
+                interact: fetch(host.host, kOfxInteractSuite.as_ptr(), 1).cast::<OfxInteractSuiteV1>().as_ref(),
+                draw: fetch(host.host, kOfxDrawSuite.as_ptr(), 1).cast::<OfxDrawSuiteV1>().as_ref(),
             })
         }
     }
@@ -130,10 +140,51 @@ impl Suites {
         Ok(ClipImage(Properties { suites: self, set }))
     }
 
+    /// Asks the host to draw an overlay again.
+    pub fn redraw(self, interact: OfxInteractHandle) -> Result<()> {
+        call!(self.interact.ok_or(Status::MISSING_HOST_FEATURE)?, interactRedraw(interact))
+    }
+
+    /// Where to draw, from the arguments of the draw action.
+    pub fn canvas(self, args: Properties) -> Result<Canvas> {
+        let suite = self.draw.ok_or(Status::REPLY_DEFAULT)?;
+        Ok(Canvas { suite, context: args.pointer(kOfxInteractPropDrawContext)?.cast() })
+    }
+
+    pub fn can_draw(self) -> bool {
+        self.draw.is_some()
+    }
+
     /// Whether the user interrupted the render.
     pub fn aborted(self, effect: OfxImageEffectHandle) -> bool {
         // SAFETY: the handle comes from the host.
         self.effect.abort.is_some_and(|abort| unsafe { abort(effect) } != 0)
+    }
+}
+
+/// Draws in the viewer, in canonical coordinates. Only valid during the draw action.
+#[derive(Clone, Copy)]
+pub struct Canvas {
+    suite: &'static OfxDrawSuiteV1,
+    context: OfxDrawContextHandle,
+}
+
+impl Canvas {
+    pub fn pen(self, [r, g, b, a]: [f32; 4], width: f32) -> Result<()> {
+        call!(self.suite, setColour(self.context, &OfxRGBAColourF { r, g, b, a }))?;
+        call!(self.suite, setLineWidth(self.context, width))
+    }
+
+    pub fn ellipse(self, from: DVec2, to: DVec2) -> Result<()> {
+        let corners = [from, to].map(|p| OfxPointD { x: p.x, y: p.y });
+        call!(self.suite, draw(self.context, OfxDrawPrimitive_kOfxDrawPrimitiveEllipse, corners.as_ptr(), 2))
+    }
+
+    /// Text that begins at `at`.
+    pub fn text(self, text: &CStr, at: DVec2) -> Result<()> {
+        let alignment = (OfxDrawTextAlignment_kOfxDrawTextAlignmentLeft
+            | OfxDrawTextAlignment_kOfxDrawTextAlignmentBaseline) as c_int;
+        call!(self.suite, drawText(self.context, text.as_ptr(), &OfxPointD { x: at.x, y: at.y }, alignment))
     }
 }
 
@@ -150,6 +201,11 @@ impl Properties {
 
     pub fn set_int(self, name: &CStr, value: c_int) -> Result<()> {
         call!(self.suites.property, propSetInt(self.set, name.as_ptr(), 0, value))
+    }
+
+    /// The function must not unwind.
+    pub fn set_entry_point(self, name: &CStr, entry: EntryPoint) -> Result<()> {
+        call!(self.suites.property, propSetPointer(self.set, name.as_ptr(), 0, entry as *mut c_void))
     }
 
     pub fn set_doubles(self, name: &CStr, values: &[f64]) -> Result<()> {
@@ -278,6 +334,18 @@ impl ParamSet {
         call!(self.suites.parameter, paramSetValue(param, x, y))
     }
 
+    /// Changes the value, or the key at `time` if the parameter is animated.
+    pub fn move_double2(self, name: &CStr, time: f64, [x, y]: [f64; 2]) -> Result<()> {
+        let param = self.typed(name, &[kOfxParamTypeDouble2D])?;
+        let mut keys = 0;
+        call!(self.suites.parameter, paramGetNumKeys(param, &mut keys))?;
+        if keys > 0 {
+            call!(self.suites.parameter, paramSetValueAtTime(param, time, x, y))
+        } else {
+            call!(self.suites.parameter, paramSetValue(param, x, y))
+        }
+    }
+
     pub fn set_int(self, name: &CStr, value: c_int) -> Result<()> {
         let param = self.typed(name, INTEGERS)?;
         call!(self.suites.parameter, paramSetValue(param, value))
@@ -292,12 +360,25 @@ impl ParamSet {
         self.handle(name)?.1.set_int(kOfxParamPropSecret, hidden.into())
     }
 
+    /// The changes until `end_edit` are one undo step.
+    pub fn begin_edit(self, label: &CStr) -> Result<()> {
+        call!(self.suites.parameter, paramEditBegin(self.set, label.as_ptr()))
+    }
+
+    pub fn end_edit(self) -> Result<()> {
+        call!(self.suites.parameter, paramEditEnd(self.set))
+    }
+
     /// Makes the changes in `edit` one undo step.
     pub fn edit(self, label: &CStr, edit: impl FnOnce() -> Result<()>) -> Result<()> {
-        call!(self.suites.parameter, paramEditBegin(self.set, label.as_ptr()))?;
+        self.begin_edit(label)?;
         let result = edit();
-        call!(self.suites.parameter, paramEditEnd(self.set))?;
+        self.end_edit()?;
         result
+    }
+
+    pub fn properties(self, name: &CStr) -> Result<Properties> {
+        Ok(self.handle(name)?.1)
     }
 }
 

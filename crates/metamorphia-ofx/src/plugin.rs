@@ -12,6 +12,7 @@ use metamorphia_core::{DVec2, Filter, MorphParams, row_renderer};
 
 use crate::{
     image::FloatImage,
+    overlay,
     params::{self, Frame},
     suites::{Properties, Result, Status, Suites},
     sys::*,
@@ -52,20 +53,40 @@ unsafe extern "C" fn main_entry(
     in_args: OfxPropertySetHandle,
     out_args: OfxPropertySetHandle,
 ) -> OfxStatus {
+    answer(action, |action| dispatch(action, handle.cast_mut().cast(), in_args, out_args))
+}
+
+/// The entry point of the handles in the viewer.
+unsafe extern "C" fn overlay_entry(
+    action: *const c_char,
+    handle: *const c_void,
+    in_args: OfxPropertySetHandle,
+    _: OfxPropertySetHandle,
+) -> OfxStatus {
+    answer(action, |action| {
+        let suites = suites()?;
+        overlay::dispatch(suites, action, handle.cast_mut().cast(), suites.properties(in_args))
+    })
+}
+
+fn answer(action: *const c_char, dispatch: impl FnOnce(&CStr) -> Result<()>) -> OfxStatus {
     // A panic must not unwind into the host.
     let result = catch_unwind(AssertUnwindSafe(|| {
         if action.is_null() {
             return Err(Status::FAILED);
         }
         // SAFETY: the host passes a NUL-terminated action name.
-        let action = unsafe { CStr::from_ptr(action) };
-        dispatch(action, handle.cast_mut().cast(), in_args, out_args)
+        dispatch(unsafe { CStr::from_ptr(action) })
     }));
     match result {
         Ok(Ok(())) => Status::OK.0,
         Ok(Err(status)) => status.0,
         Err(_) => Status::FAILED.0,
     }
+}
+
+fn suites() -> Result<Suites> {
+    SUITES.read().unwrap_or_else(PoisonError::into_inner).ok_or(Status::MISSING_HOST_FEATURE)
 }
 
 fn dispatch(
@@ -84,7 +105,7 @@ fn dispatch(
         *SUITES.write().unwrap_or_else(PoisonError::into_inner) = None;
         return Ok(());
     }
-    let suites = SUITES.read().unwrap_or_else(PoisonError::into_inner).ok_or(Status::MISSING_HOST_FEATURE)?;
+    let suites = suites()?;
     let effect = Effect { suites, handle };
     let (args, out) = (suites.properties(in_args), suites.properties(out_args));
     if action == kOfxActionDescribe {
@@ -139,6 +160,13 @@ impl Effect {
             0,
             c"Morphs image A into image B. Mark matching features with pairs of points, then animate Shape.",
         );
+        // Nuke 17 has the draw suite but only knows the older name. Without the suite the host has
+        // to draw the handles.
+        if self.suites.can_draw()
+            && p.set_entry_point(kOfxImageEffectPluginPropOverlayInteractV2, overlay_entry).is_err()
+        {
+            let _ = p.set_entry_point(kOfxImageEffectPluginPropOverlayInteractV1, overlay_entry);
+        }
         p.set_string(kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGeneral)?;
         p.set_string(kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat)?;
         p.set_string(kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe)?;
@@ -199,7 +227,10 @@ impl Effect {
             {
                 params::place_new(params, time, a, b)?;
             }
-            params::update_visibility(params, time)
+            let result = params::update_visibility(params, time);
+            // Showing other points doesn't render.
+            overlay::redraw_all(self.suites);
+            result
         } else {
             Err(Status::REPLY_DEFAULT)
         }

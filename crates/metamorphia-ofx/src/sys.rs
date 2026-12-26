@@ -313,6 +313,8 @@ pub const kOfxImageEffectPropOpenCLEnabled: &::std::ffi::CStr = c"OfxImageEffect
 pub const kOfxImageEffectPropOpenCLCommandQueue: &::std::ffi::CStr = c"OfxImageEffectPropOpenCLCommandQueue";
 pub const kOfxImageEffectPropOpenCLImage: &::std::ffi::CStr = c"OfxImageEffectPropOpenCLImage";
 pub const kOfxOpenCLProgramSuite: &::std::ffi::CStr = c"OfxOpenCLProgramSuite";
+pub const kOfxDrawSuite: &::std::ffi::CStr = c"OfxDrawSuite";
+pub const kOfxInteractPropDrawContext: &::std::ffi::CStr = c"OfxInteractPropDrawContext";
 #[repr(C)]
 #[derive(Debug)]
 pub struct OfxPropertySetStruct {
@@ -890,4 +892,74 @@ pub struct OfxRGBColourD {
     pub r: f64,
     pub g: f64,
     pub b: f64,
+}
+#[repr(C)]
+#[derive(Debug)]
+pub struct OfxDrawContext {
+    _unused: [u8; 0],
+}
+pub type OfxDrawContextHandle = *mut OfxDrawContext;
+pub const OfxStandardColour_kOfxStandardColourOverlayBackground: OfxStandardColour = 0;
+pub const OfxStandardColour_kOfxStandardColourOverlayActive: OfxStandardColour = 1;
+pub const OfxStandardColour_kOfxStandardColourOverlaySelected: OfxStandardColour = 2;
+pub const OfxStandardColour_kOfxStandardColourOverlayDeselected: OfxStandardColour = 3;
+pub const OfxStandardColour_kOfxStandardColourOverlayMarqueeFG: OfxStandardColour = 4;
+pub const OfxStandardColour_kOfxStandardColourOverlayMarqueeBG: OfxStandardColour = 5;
+pub const OfxStandardColour_kOfxStandardColourOverlayText: OfxStandardColour = 6;
+pub type OfxStandardColour = ::std::os::raw::c_uint;
+pub const OfxDrawLineStipplePattern_kOfxDrawLineStipplePatternSolid: OfxDrawLineStipplePattern = 0;
+pub const OfxDrawLineStipplePattern_kOfxDrawLineStipplePatternDot: OfxDrawLineStipplePattern = 1;
+pub const OfxDrawLineStipplePattern_kOfxDrawLineStipplePatternDash: OfxDrawLineStipplePattern = 2;
+pub const OfxDrawLineStipplePattern_kOfxDrawLineStipplePatternAltDash: OfxDrawLineStipplePattern = 3;
+pub const OfxDrawLineStipplePattern_kOfxDrawLineStipplePatternDotDash: OfxDrawLineStipplePattern = 4;
+pub type OfxDrawLineStipplePattern = ::std::os::raw::c_uint;
+pub const OfxDrawPrimitive_kOfxDrawPrimitiveLines: OfxDrawPrimitive = 0;
+pub const OfxDrawPrimitive_kOfxDrawPrimitiveLineStrip: OfxDrawPrimitive = 1;
+pub const OfxDrawPrimitive_kOfxDrawPrimitiveLineLoop: OfxDrawPrimitive = 2;
+pub const OfxDrawPrimitive_kOfxDrawPrimitiveRectangle: OfxDrawPrimitive = 3;
+pub const OfxDrawPrimitive_kOfxDrawPrimitivePolygon: OfxDrawPrimitive = 4;
+pub const OfxDrawPrimitive_kOfxDrawPrimitiveEllipse: OfxDrawPrimitive = 5;
+pub type OfxDrawPrimitive = ::std::os::raw::c_uint;
+pub const OfxDrawTextAlignment_kOfxDrawTextAlignmentLeft: OfxDrawTextAlignment = 1;
+pub const OfxDrawTextAlignment_kOfxDrawTextAlignmentRight: OfxDrawTextAlignment = 2;
+pub const OfxDrawTextAlignment_kOfxDrawTextAlignmentTop: OfxDrawTextAlignment = 4;
+pub const OfxDrawTextAlignment_kOfxDrawTextAlignmentBottom: OfxDrawTextAlignment = 8;
+pub const OfxDrawTextAlignment_kOfxDrawTextAlignmentBaseline: OfxDrawTextAlignment = 16;
+pub const OfxDrawTextAlignment_kOfxDrawTextAlignmentCenterH: OfxDrawTextAlignment = 3;
+pub const OfxDrawTextAlignment_kOfxDrawTextAlignmentCenterV: OfxDrawTextAlignment = 20;
+pub type OfxDrawTextAlignment = ::std::os::raw::c_uint;
+#[repr(C)]
+#[derive(Debug, Copy, Clone)]
+pub struct OfxDrawSuiteV1 {
+    pub getColour: ::std::option::Option<
+        unsafe extern "C" fn(
+            context: OfxDrawContextHandle,
+            std_colour: OfxStandardColour,
+            colour: *mut OfxRGBAColourF,
+        ) -> OfxStatus,
+    >,
+    pub setColour: ::std::option::Option<
+        unsafe extern "C" fn(context: OfxDrawContextHandle, colour: *const OfxRGBAColourF) -> OfxStatus,
+    >,
+    pub setLineWidth:
+        ::std::option::Option<unsafe extern "C" fn(context: OfxDrawContextHandle, width: f32) -> OfxStatus>,
+    pub setLineStipple: ::std::option::Option<
+        unsafe extern "C" fn(context: OfxDrawContextHandle, pattern: OfxDrawLineStipplePattern) -> OfxStatus,
+    >,
+    pub draw: ::std::option::Option<
+        unsafe extern "C" fn(
+            context: OfxDrawContextHandle,
+            primitive: OfxDrawPrimitive,
+            points: *const OfxPointD,
+            point_count: ::std::os::raw::c_int,
+        ) -> OfxStatus,
+    >,
+    pub drawText: ::std::option::Option<
+        unsafe extern "C" fn(
+            context: OfxDrawContextHandle,
+            text: *const ::std::os::raw::c_char,
+            pos: *const OfxPointD,
+            alignment: ::std::os::raw::c_int,
+        ) -> OfxStatus,
+    >,
 }

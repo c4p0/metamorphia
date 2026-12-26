@@ -11,7 +11,7 @@ use std::{
     ffi::{CStr, CString, c_char, c_int, c_void},
     mem::{transmute, zeroed},
     ptr,
-    sync::Once,
+    sync::{Mutex, Once, PoisonError},
 };
 
 use metamorphia_core::{DVec2, Filter, Image, MorphParams, MorphSpec, PointPair, render};
@@ -62,6 +62,8 @@ struct Param {
     value: RefCell<Value>,
     /// The second number of a 2D parameter.
     y: Cell<f64>,
+    /// Times of the keys that were set.
+    keys: RefCell<Vec<f64>>,
 }
 
 struct Clip {
@@ -78,6 +80,8 @@ struct Effect {
     params: RefCell<HashMap<CString, Box<Param>>>,
     clips: RefCell<HashMap<CString, Box<Clip>>>,
     abort: bool,
+    /// Edits begun and not ended, and all edits.
+    edits: Cell<(i32, i32)>,
 }
 
 unsafe fn at<'a, T, H>(handle: *mut H) -> &'a T {
@@ -105,6 +109,21 @@ unsafe extern "C" fn set_int(p: OfxPropertySetHandle, n: *const c_char, i: c_int
         return UNKNOWN;
     }
     unsafe { at::<Props, _>(p).set(name(n), i as usize, Int(v)) };
+    OK
+}
+/// Held by tests that change what is shown: every open overlay hears of it.
+static OVERLAYS: Mutex<()> = Mutex::new(());
+
+thread_local! {
+    /// Nuke 17 has the draw suite but not the overlay property made for it.
+    static OLD_OVERLAYS: Cell<bool> = const { Cell::new(false) };
+}
+
+unsafe extern "C" fn set_pointer(p: OfxPropertySetHandle, n: *const c_char, i: c_int, v: *mut c_void) -> c_int {
+    if OLD_OVERLAYS.get() && unsafe { name(n) } == kOfxImageEffectPluginPropOverlayInteractV2 {
+        return UNKNOWN;
+    }
+    unsafe { at::<Props, _>(p).set(name(n), i as usize, Pointer(v)) };
     OK
 }
 unsafe extern "C" fn set_doubles(p: OfxPropertySetHandle, n: *const c_char, count: c_int, v: *const f64) -> c_int {
@@ -211,7 +230,7 @@ unsafe extern "C" fn param_define(
     let (kind, n) = unsafe { (name(kind), name(n)) };
     let props = Props::with(&[(kOfxParamPropType, vec![Text(kind.into())])]);
     let value = RefCell::new(Text(c"".into()));
-    let param = Box::new(Param { kind: kind.into(), props, value, y: Cell::new(0.0) });
+    let param = Box::new(Param { kind: kind.into(), props, value, y: Cell::new(0.0), keys: RefCell::default() });
     unsafe { *out = param.props.handle() };
     let before = unsafe { at::<Effect, _>(e) }.params.borrow_mut().insert(n.into(), param);
     if before.is_some() { FAILED } else { OK }
@@ -261,10 +280,55 @@ unsafe extern "C" fn param_set_value(p: OfxParamHandle, word: usize, x: f64, y: 
 unsafe extern "C" fn delete_keys(_: OfxParamHandle) -> c_int {
     OK
 }
-unsafe extern "C" fn edit_begin(_: OfxParamSetHandle, _: *const c_char) -> c_int {
+unsafe extern "C" fn count_keys(p: OfxParamHandle, out: *mut u32) -> c_int {
+    unsafe { *out = at::<Param, _>(p).keys.borrow().len() as u32 };
     OK
 }
-unsafe extern "C" fn edit_end(_: OfxParamSetHandle) -> c_int {
+/// See `param_set_value`. The time takes the first of the registers for doubles.
+unsafe extern "C" fn param_set_key(p: OfxParamHandle, time: f64, word: usize, x: f64, y: f64) -> c_int {
+    unsafe {
+        at::<Param, _>(p).keys.borrow_mut().push(time);
+        param_set_value(p, word, x, y)
+    }
+}
+unsafe extern "C" fn edit_begin(e: OfxParamSetHandle, _: *const c_char) -> c_int {
+    let edits = unsafe { &at::<Effect, _>(e).edits };
+    edits.set((edits.get().0 + 1, edits.get().1 + 1));
+    OK
+}
+unsafe extern "C" fn edit_end(e: OfxParamSetHandle) -> c_int {
+    let edits = unsafe { &at::<Effect, _>(e).edits };
+    edits.set((edits.get().0 - 1, edits.get().1));
+    OK
+}
+
+/// What an overlay drew, and how often it asked to be drawn again.
+#[derive(Default)]
+struct Interact {
+    ellipses: RefCell<Vec<[f64; 4]>>,
+    texts: RefCell<Vec<CString>>,
+    redraws: Cell<i32>,
+}
+
+unsafe extern "C" fn redraw(i: OfxInteractHandle) -> c_int {
+    let redraws = unsafe { &at::<Interact, _>(i).redraws };
+    redraws.set(redraws.get() + 1);
+    OK
+}
+unsafe extern "C" fn pen_colour(_: OfxDrawContextHandle, _: *const OfxRGBAColourF) -> c_int {
+    OK
+}
+unsafe extern "C" fn pen_width(_: OfxDrawContextHandle, _: f32) -> c_int {
+    OK
+}
+unsafe extern "C" fn draw_shape(c: OfxDrawContextHandle, kind: u32, p: *const OfxPointD, n: c_int) -> c_int {
+    assert_eq!((kind, n), (OfxDrawPrimitive_kOfxDrawPrimitiveEllipse, 2));
+    let (from, to) = unsafe { (&*p, &*p.add(1)) };
+    unsafe { at::<Interact, _>(c) }.ellipses.borrow_mut().push([from.x, from.y, to.x, to.y]);
+    OK
+}
+unsafe extern "C" fn draw_text(c: OfxDrawContextHandle, t: *const c_char, _: *const OfxPointD, _: c_int) -> c_int {
+    unsafe { at::<Interact, _>(c).texts.borrow_mut().push(name(t).into()) };
     OK
 }
 
@@ -275,6 +339,7 @@ unsafe extern "C" fn fetch(_: OfxPropertySetHandle, n: *const c_char, _: c_int) 
         let mut s: OfxPropertySuiteV1 = unsafe { zeroed() };
         s.propSetString = Some(set_string);
         s.propSetInt = Some(set_int);
+        s.propSetPointer = Some(set_pointer);
         s.propSetDoubleN = Some(set_doubles);
         s.propGetString = Some(get_string);
         s.propGetInt = Some(get_int);
@@ -309,10 +374,26 @@ unsafe extern "C" fn fetch(_: OfxPropertySetHandle, n: *const c_char, _: c_int) 
                 unsafe extern "C" fn(OfxParamHandle, usize, f64, f64) -> c_int,
                 unsafe extern "C" fn(OfxParamHandle, ...) -> c_int,
             >(param_set_value));
+            s.paramSetValueAtTime = Some(transmute::<
+                unsafe extern "C" fn(OfxParamHandle, f64, usize, f64, f64) -> c_int,
+                unsafe extern "C" fn(OfxParamHandle, f64, ...) -> c_int,
+            >(param_set_key));
         }
+        s.paramGetNumKeys = Some(count_keys);
         s.paramDeleteAllKeys = Some(delete_keys);
         s.paramEditBegin = Some(edit_begin);
         s.paramEditEnd = Some(edit_end);
+        ptr::from_ref(Box::leak(Box::new(s))).cast()
+    } else if n == kOfxInteractSuite {
+        let mut s: OfxInteractSuiteV1 = unsafe { zeroed() };
+        s.interactRedraw = Some(redraw);
+        ptr::from_ref(Box::leak(Box::new(s))).cast()
+    } else if n == kOfxDrawSuite {
+        let mut s: OfxDrawSuiteV1 = unsafe { zeroed() };
+        s.setColour = Some(pen_colour);
+        s.setLineWidth = Some(pen_width);
+        s.draw = Some(draw_shape);
+        s.drawText = Some(draw_text);
         ptr::from_ref(Box::leak(Box::new(s))).cast()
     } else {
         ptr::null()
@@ -336,6 +417,8 @@ fn instance() -> Effect {
     assert_eq!(call(kOfxActionDescribe, &effect, &none, &none), OK);
     assert_eq!(call(kOfxImageEffectActionDescribeInContext, &effect, &none, &none), OK);
     for param in effect.params.borrow().values() {
+        // Nuke never shows again what is declared as hidden.
+        assert!(param.props.get(kOfxParamPropSecret).is_empty());
         let kind = param.kind.as_c_str();
         let default = param.props.get(kOfxParamPropDefault).first().cloned();
         let whole = [kOfxParamTypeInteger, kOfxParamTypeBoolean, kOfxParamTypeChoice].contains(&kind);
@@ -534,6 +617,7 @@ fn only_the_start_of_the_morph_is_identity() {
 
 #[test]
 fn importing_replaces_all_points() {
+    let _alone = OVERLAYS.lock().unwrap_or_else(PoisonError::into_inner);
     let effect = instance();
     let region = OfxRectD { x1: 0.0, y1: 0.0, x2: 100.0, y2: 80.0 };
     effect.connect(A, region, 1.0, None);
@@ -562,4 +646,84 @@ fn importing_replaces_all_points() {
     assert!((x - 50.0).abs() < 10.0 && (y - 40.0).abs() < 10.0, "{x} {y}");
     let hidden = |n: &CStr| effect.params.borrow()[n].props.get(kOfxParamPropSecret);
     assert_eq!((hidden(c"a2"), hidden(c"a3")), (vec![Int(0)], vec![Int(1)]));
+}
+
+#[test]
+fn hosts_get_the_overlay_that_they_know() {
+    let [v1, v2] = [kOfxImageEffectPluginPropOverlayInteractV1, kOfxImageEffectPluginPropOverlayInteractV2];
+    let known = |effect: Effect| [v1, v2].map(|n| !effect.props.get(n).is_empty());
+    assert_eq!(known(instance()), [false, true]);
+    OLD_OVERLAYS.set(true);
+    assert_eq!(known(instance()), [true, false]);
+    OLD_OVERLAYS.set(false);
+}
+
+#[test]
+fn handles_can_be_dragged_where_the_host_draws_none() {
+    let _alone = OVERLAYS.lock().unwrap_or_else(PoisonError::into_inner);
+    let effect = instance();
+    let Pointer(entry) = effect.props.get(kOfxImageEffectPluginPropOverlayInteractV2)[0] else { panic!() };
+    let entry = unsafe { transmute::<*mut c_void, crate::suites::EntryPoint>(entry) };
+    let interact = Interact::default();
+    let handle: *const c_void = ptr::from_ref(&interact).cast();
+    // One pixel of the viewer covers 2 x 4 units.
+    let act = |action: &CStr, [x, y]: [f64; 2]| {
+        let args = Props::with(&[
+            (kOfxPropEffectInstance, vec![Pointer(ptr::from_ref(&effect).cast_mut().cast())]),
+            (kOfxPropTime, vec![Double(7.0)]),
+            (kOfxInteractPropPixelScale, vec![Double(2.0), Double(4.0)]),
+            (kOfxInteractPropPenPosition, vec![Double(x), Double(y)]),
+            (kOfxInteractPropDrawContext, vec![Pointer(handle.cast_mut())]),
+        ]);
+        unsafe { entry(action.as_ptr(), handle, args.handle(), ptr::null_mut()) }
+    };
+    let (down, motion, up) = (kOfxInteractActionPenDown, kOfxInteractActionPenMotion, kOfxInteractActionPenUp);
+    assert_eq!(act(kOfxActionDescribe, [0.0; 2]), OK);
+    assert_eq!(act(kOfxActionCreateInstance, [0.0; 2]), OK);
+    assert_eq!((effect.change(params::SHOW), interact.redraws.get()), (OK, 1));
+
+    effect.set(params::COUNT, Int(2));
+    for (n, p) in [("a1", [100.0, 200.0]), ("b1", [100.0, 200.0]), ("a2", [400.0, 200.0]), ("b2", [420.0, 300.0])] {
+        effect.set_point(n, p);
+    }
+    // Hidden pairs aren't drawn. The first pair comes last, on top.
+    assert_eq!(act(kOfxInteractActionDraw, [0.0; 2]), OK);
+    assert_eq!(interact.ellipses.borrow().len(), 2 * 4);
+    assert_eq!(interact.ellipses.borrow().last(), Some(&[88.0, 176.0, 112.0, 224.0]));
+    assert!(interact.texts.borrow().contains(&c"B2".into()) && !interact.texts.borrow().contains(&c"A3".into()));
+
+    // Too far away: the viewer's own tools get the pen.
+    for action in [down, motion, up] {
+        assert_eq!(act(action, [130.0, 200.0]), REPLY_DEFAULT);
+    }
+    // The point keeps its distance to the pen. A is above B.
+    assert_eq!(act(down, [110.0, 190.0]), OK);
+    assert_eq!(act(motion, [150.0, 160.0]), OK);
+    assert_eq!((effect.point(c"a1"), effect.point(c"b1")), ([140.0, 170.0], [100.0, 200.0]));
+    assert_eq!(effect.edits.get(), (1, 1));
+    assert_eq!(act(up, [160.0, 150.0]), OK);
+    assert_eq!((effect.point(c"a1"), effect.edits.get()), ([150.0, 160.0], (0, 1)));
+    assert_eq!((act(motion, [0.0; 2]), act(up, [0.0; 2])), (REPLY_DEFAULT, REPLY_DEFAULT));
+    assert!(interact.redraws.get() > 1);
+
+    // An animated point gets a key at the current time.
+    effect.params.borrow()[c"b2"].keys.borrow_mut().push(1.0);
+    effect.set(params::SHOW, Int(2));
+    assert_eq!(act(down, [150.0, 160.0]), REPLY_DEFAULT, "A isn't shown");
+    assert_eq!((act(down, [420.0, 300.0]), act(motion, [421.0, 302.0])), (OK, OK));
+    assert_eq!(effect.point(c"b2"), [421.0, 302.0]);
+    assert_eq!(*effect.params.borrow()[c"b2"].keys.borrow(), [1.0, 7.0]);
+    // Losing the viewer ends the drag.
+    assert_eq!(act(kOfxInteractActionLoseFocus, [0.0; 2]), OK);
+    assert_eq!((act(motion, [0.0; 2]), effect.edits.get().0), (REPLY_DEFAULT, 0));
+
+    // Never two handles for a point.
+    effect.params.borrow()[c"a1"].props.set(kOfxParamPropUseHostOverlayHandle, 0, Int(1));
+    interact.ellipses.borrow_mut().clear();
+    assert_eq!((act(kOfxInteractActionDraw, [0.0; 2]), act(down, [421.0, 302.0])), (REPLY_DEFAULT, REPLY_DEFAULT));
+    assert!(interact.ellipses.borrow().is_empty());
+
+    let redraws = interact.redraws.get();
+    assert_eq!((act(kOfxActionDestroyInstance, [0.0; 2]), effect.change(params::SHOW)), (OK, OK));
+    assert_eq!(interact.redraws.get(), redraws, "the overlay is gone");
 }

@@ -1,4 +1,4 @@
-"""Makes the inputs of smoke.sh and compares its results."""
+"""Makes the inputs of the smoke.sh for Natron and for Nuke, and compares their results."""
 import json
 import os
 import sys
@@ -36,7 +36,7 @@ def compare():
     good = True
     for frame in range(1, 6):
         cli = cv2.imread(work + f"cli/frame.{frame:04}.exr", cv2.IMREAD_UNCHANGED)
-        ofx = cv2.imread(work + f"natron.{frame:04}.exr", cv2.IMREAD_UNCHANGED)
+        ofx = cv2.imread(work + f"host.{frame:04}.exr", cv2.IMREAD_UNCHANGED)
         if cli is None or ofx is None:
             sys.exit(f"frame {frame} is missing")
         if ofx.shape[2] != 4:
