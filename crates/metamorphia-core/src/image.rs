@@ -18,13 +18,7 @@ impl Image {
         if width == 0 || height == 0 || width.checked_mul(height)? != pixels.len() {
             return None;
         }
-        for v in pixels.iter_mut().flatten() {
-            if v.is_nan() {
-                *v = 0.0;
-            } else if v.is_infinite() {
-                *v = MAX_VALUE.copysign(*v);
-            }
-        }
+        make_finite(&mut pixels);
         Some(Self { width, height, pixels })
     }
 
@@ -39,9 +33,21 @@ impl Image {
         Self::new(width, height, pixels)
     }
 
-    /// Builds an image row by row on all threads. `fill` gets the row number and its pixels, and
-    /// has to write finite values.
-    pub(crate) fn from_rows(width: usize, height: usize, fill: impl Fn(usize, &mut [[f32; 4]]) + Sync) -> Self {
+    /// Builds an image row by row on all threads. `fill` gets the row number and its pixels, which
+    /// start transparent. Bad values are handled as in [`Image::new`].
+    pub fn from_rows(width: usize, height: usize, fill: impl Fn(usize, &mut [[f32; 4]]) + Sync) -> Option<Self> {
+        if width == 0 || height == 0 {
+            return None;
+        }
+        width.checked_mul(height)?;
+        Some(Self::from_finite_rows(width, height, |y, row| {
+            fill(y, row);
+            make_finite(row);
+        }))
+    }
+
+    /// Like [`Image::from_rows`] for a size and values known to be good.
+    pub(crate) fn from_finite_rows(width: usize, height: usize, fill: impl Fn(usize, &mut [[f32; 4]]) + Sync) -> Self {
         let mut pixels = vec![[0.0; 4]; width * height];
         pixels.par_chunks_exact_mut(width).enumerate().for_each(|(y, row)| fill(y, row));
         Self { width, height, pixels }
@@ -64,5 +70,15 @@ impl Image {
         let x = x.clamp(0, self.width as i64 - 1) as usize;
         let y = y.clamp(0, self.height as i64 - 1) as usize;
         self.pixels[y * self.width + x]
+    }
+}
+
+fn make_finite(pixels: &mut [[f32; 4]]) {
+    for v in pixels.iter_mut().flatten() {
+        if v.is_nan() {
+            *v = 0.0;
+        } else if v.is_infinite() {
+            *v = MAX_VALUE.copysign(*v);
+        }
     }
 }

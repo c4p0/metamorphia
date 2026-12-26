@@ -1,9 +1,10 @@
 //! OpenFX plug-in.
 //!
-//! The only crate with `unsafe` code. For now it holds one plug-in, a colour invert, that proves
-//! that a host can load and render a plug-in written in Rust.
+//! The only crate with `unsafe` code. `sys` is the C API, `suites` and `image` wrap it, `params`
+//! defines the parameters and `plugin` answers the host.
 
 mod image;
+mod params;
 mod plugin;
 mod suites;
 #[rustfmt::skip] // generated

@@ -116,7 +116,7 @@ pub fn render(a: &Image, b: &Image, spec: &MorphSpec, params: MorphParams) -> Re
     }
     let size = (a.width(), a.height());
     let warps = MorphWarps::new(spec, size, (b.width(), b.height()), params.t_warp, params.lattice_step)?;
-    Ok(Image::from_rows(size.0, size.1, |y, row| {
+    Ok(Image::from_finite_rows(size.0, size.1, |y, row| {
         let y = y as f64 + 0.5;
         // An image that doesn't show isn't sampled: the ends of the morph are exact.
         if blend < 1.0 {

@@ -8,14 +8,17 @@ use std::{
     },
 };
 
+use metamorphia_core::{DVec2, Filter, MorphParams, render};
+
 use crate::{
     image::FloatImage,
-    suites::{Result, Status, Suites},
+    params::{self, Frame},
+    suites::{Properties, Result, Status, Suites},
     sys::*,
 };
 
 /// Provisional: hosts store it in projects, so it can't change after a release.
-const IDENTIFIER: &CStr = c"io.github.c4p0.metamorphia.spike-invert";
+const IDENTIFIER: &CStr = c"io.github.c4p0.metamorphia";
 
 static HOST: AtomicPtr<OfxHost> = AtomicPtr::new(ptr::null_mut());
 /// Set by the load action and cleared by unload.
@@ -47,7 +50,7 @@ unsafe extern "C" fn main_entry(
     action: *const c_char,
     handle: *const c_void,
     in_args: OfxPropertySetHandle,
-    _out_args: OfxPropertySetHandle,
+    out_args: OfxPropertySetHandle,
 ) -> OfxStatus {
     // A panic must not unwind into the host.
     let result = catch_unwind(AssertUnwindSafe(|| {
@@ -56,7 +59,7 @@ unsafe extern "C" fn main_entry(
         }
         // SAFETY: the host passes a NUL-terminated action name.
         let action = unsafe { CStr::from_ptr(action) };
-        dispatch(action, handle.cast_mut().cast(), in_args)
+        dispatch(action, handle.cast_mut().cast(), in_args, out_args)
     }));
     match result {
         Ok(Ok(())) => Status::OK.0,
@@ -65,7 +68,12 @@ unsafe extern "C" fn main_entry(
     }
 }
 
-fn dispatch(action: &CStr, effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle) -> Result<()> {
+fn dispatch(
+    action: &CStr,
+    handle: OfxImageEffectHandle,
+    in_args: OfxPropertySetHandle,
+    out_args: OfxPropertySetHandle,
+) -> Result<()> {
     if action == kOfxActionLoad {
         // SAFETY: the pointer is null or what the host gave to `set_host`.
         let suites = unsafe { Suites::fetch(HOST.load(Ordering::Acquire)) }?;
@@ -77,57 +85,165 @@ fn dispatch(action: &CStr, effect: OfxImageEffectHandle, in_args: OfxPropertySet
         return Ok(());
     }
     let suites = SUITES.read().unwrap_or_else(PoisonError::into_inner).ok_or(Status::MISSING_HOST_FEATURE)?;
+    let effect = Effect { suites, handle };
+    let (args, out) = (suites.properties(in_args), suites.properties(out_args));
     if action == kOfxActionDescribe {
-        describe(suites, effect)
+        effect.describe()
     } else if action == kOfxImageEffectActionDescribeInContext {
-        describe_in_context(suites, effect)
+        effect.describe_in_context()
+    } else if action == kOfxActionCreateInstance {
+        // Only looks: a host that can't hide parameters still works.
+        let _ = params::update_visibility(suites.params(handle)?, 0.0);
+        Ok(())
+    } else if action == kOfxActionInstanceChanged {
+        effect.changed(args)
+    } else if action == kOfxImageEffectActionGetRegionOfDefinition {
+        // The result has the size of A.
+        let r = suites.clip_region(handle, A, args.double(kOfxPropTime)?)?;
+        out.set_doubles(kOfxImageEffectPropRegionOfDefinition, &[r.x1, r.y1, r.x2, r.y2])
+    } else if action == kOfxImageEffectActionGetRegionsOfInterest {
+        // A warp can read from anywhere.
+        for (clip, name) in [(A, c"OfxImageClipPropRoI_Source"), (B, c"OfxImageClipPropRoI_SourceB")] {
+            let r = suites.clip_region(handle, clip, args.double(kOfxPropTime)?)?;
+            out.set_doubles(name, &[r.x1, r.y1, r.x2, r.y2])?;
+        }
+        Ok(())
+    } else if action == kOfxImageEffectActionGetClipPreferences {
+        out.set_string(kOfxImageEffectPropPreMultiplication, 0, kOfxImagePreMultiplied)
+    } else if action == kOfxImageEffectActionIsIdentity {
+        effect.identity(args, out)
     } else if action == kOfxImageEffectActionRender {
-        render(suites, effect, in_args)
+        effect.render(args)
     } else {
         Err(Status::REPLY_DEFAULT)
     }
 }
 
-fn describe(suites: Suites, effect: OfxImageEffectHandle) -> Result<()> {
-    let p = suites.effect_properties(effect)?;
-    p.set_string(kOfxPropLabel, 0, c"MetaMorphia Spike Invert")?;
-    p.set_string(kOfxImageEffectPluginPropGrouping, 0, c"MetaMorphia")?;
-    p.set_string(kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextFilter)?;
-    p.set_string(kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat)?;
-    p.set_string(kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe)?;
-    p.set_int(kOfxImageEffectPropSupportsMultipleClipDepths, 0)
+const A: &CStr = kOfxImageEffectSimpleSourceClipName;
+const B: &CStr = c"SourceB";
+
+#[derive(Clone, Copy)]
+struct Effect {
+    suites: Suites,
+    handle: OfxImageEffectHandle,
 }
 
-fn describe_in_context(suites: Suites, effect: OfxImageEffectHandle) -> Result<()> {
-    for clip in [kOfxImageEffectOutputClipName, kOfxImageEffectSimpleSourceClipName] {
-        suites.define_clip(effect, clip)?.set_string(
-            kOfxImageEffectPropSupportedComponents,
+impl Effect {
+    fn describe(self) -> Result<()> {
+        let p = self.suites.effect_properties(self.handle)?;
+        p.set_string(kOfxPropLabel, 0, c"MetaMorphia")?;
+        p.set_string(kOfxImageEffectPluginPropGrouping, 0, c"MetaMorphia")?;
+        // Optional since OFX 1.2.
+        let _ = p.set_string(
+            kOfxPropPluginDescription,
             0,
-            kOfxImageComponentRGBA,
-        )?;
+            c"Morphs image A into image B. Mark matching features with pairs of points, then animate Shape.",
+        );
+        p.set_string(kOfxImageEffectPropSupportedContexts, 0, kOfxImageEffectContextGeneral)?;
+        p.set_string(kOfxImageEffectPropSupportedPixelDepths, 0, kOfxBitDepthFloat)?;
+        p.set_string(kOfxImageEffectPluginRenderThreadSafety, 0, kOfxImageEffectRenderFullySafe)?;
+        // One call renders the whole frame on all threads.
+        p.set_int(kOfxImageEffectPluginPropHostFrameThreading, 0)?;
+        p.set_int(kOfxImageEffectPropSupportsTiles, 0)?;
+        // A and B may differ in size.
+        p.set_int(kOfxImageEffectPropSupportsMultiResolution, 1)?;
+        p.set_int(kOfxImageEffectPropSupportsMultipleClipDepths, 0)
     }
-    Ok(())
-}
 
-fn render(suites: Suites, effect: OfxImageEffectHandle, in_args: OfxPropertySetHandle) -> Result<()> {
-    let args = suites.properties(in_args);
-    let time = args.double(kOfxPropTime)?;
-    let window = args.rect(kOfxImageEffectPropRenderWindow)?;
-
-    let output = suites.clip_image(effect, kOfxImageEffectOutputClipName, time)?;
-    let source = suites.clip_image(effect, kOfxImageEffectSimpleSourceClipName, time)?;
-    let mut output = FloatImage::new(&output)?;
-    let source = FloatImage::new(&source)?;
-
-    for y in window.y1..window.y2 {
-        if suites.aborted(effect) {
-            break;
+    fn describe_in_context(self) -> Result<()> {
+        for (clip, label) in [(A, c"A"), (B, c"B"), (kOfxImageEffectOutputClipName, c"Output")] {
+            let p = self.suites.define_clip(self.handle, clip)?;
+            p.set_string(kOfxPropLabel, 0, label)?;
+            p.set_string(kOfxImageEffectPropSupportedComponents, 0, kOfxImageComponentRGBA)?;
+            p.set_int(kOfxImageEffectPropSupportsTiles, 0)?;
         }
-        let row = output.row_mut(window.x1, window.x2, y).ok_or(Status::FAILED)?;
-        for (out, x) in row.iter_mut().zip(window.x1..) {
-            // Premultiplied: the inverse of a colour is alpha minus it.
-            *out = source.pixel(x, y).map_or([0.0; 4], |[r, g, b, a]| [a - r, a - g, a - b, a]);
+        params::define(self.suites.params(self.handle)?)
+    }
+
+    /// The images at full size.
+    fn frames(self, time: f64) -> Result<[Frame; 2]> {
+        let frame = |clip| {
+            let p = self.suites.clip_properties(self.handle, clip)?;
+            if p.int(kOfxImageClipPropConnected)? == 0 {
+                return Err(Status::FAILED);
+            }
+            let aspect = p.double(kOfxImagePropPixelAspectRatio)?;
+            Frame::full_size(self.suites.clip_region(self.handle, clip, time)?, aspect).ok_or(Status::FAILED)
+        };
+        Ok([frame(A)?, frame(B)?])
+    }
+
+    fn changed(self, args: Properties) -> Result<()> {
+        if !args.string_is(kOfxPropType, kOfxTypeParameter)? {
+            return Err(Status::REPLY_DEFAULT);
+        }
+        let (name, time) = (args.string(kOfxPropName)?, args.double(kOfxPropTime)?);
+        let name = name.as_c_str();
+        let params = self.suites.params(self.handle)?;
+        if name == params::IMPORT {
+            let result = match self.frames(time) {
+                Ok([a, b]) => params::import(params, time, a, b),
+                Err(_) => Err("Connect both images first: positions depend on their sizes.".into()),
+            };
+            let (kind, text) = match &result {
+                Ok(text) => (kOfxMessageMessage, text),
+                Err(text) => (kOfxMessageError, text),
+            };
+            self.suites.message(self.handle, kind, text);
+            result.map_err(|_| Status::FAILED)?;
+            params::update_visibility(params, time)
+        } else if name == params::COUNT || name == params::SHOW {
+            if name == params::COUNT
+                && args.string_is(kOfxPropChangeReason, kOfxChangeUserEdited)?
+                && let Ok([a, b]) = self.frames(time)
+            {
+                params::place_new(params, time, a, b)?;
+            }
+            params::update_visibility(params, time)
+        } else {
+            Err(Status::REPLY_DEFAULT)
         }
     }
-    Ok(())
+
+    /// At the start of the morph the result is image A.
+    fn identity(self, args: Properties, out: Properties) -> Result<()> {
+        let time = args.double(kOfxPropTime)?;
+        let source = self.suites.clip_properties(self.handle, A)?;
+        if params::positions(self.suites.params(self.handle)?, time)? != (0.0, 0.0)
+            || source.string_is(kOfxImageEffectPropPreMultiplication, kOfxImageUnPreMultiplied)?
+        {
+            return Err(Status::REPLY_DEFAULT);
+        }
+        out.set_string(kOfxPropName, 0, A)
+    }
+
+    fn render(self, args: Properties) -> Result<()> {
+        let time = args.double(kOfxPropTime)?;
+        let window = args.rect(kOfxImageEffectPropRenderWindow)?;
+        let params = self.suites.params(self.handle)?;
+
+        let read = |clip| {
+            let image = self.suites.clip_image(self.handle, clip, time)?;
+            let image = FloatImage::new(&image)?;
+            let copy = image.to_image()?;
+            let frame = Frame {
+                corner: DVec2::new(f64::from(image.region.x1), f64::from(image.region.y2)),
+                scale: DVec2::new(image.scale[0] / image.pixel_aspect, image.scale[1]),
+                size: (copy.width(), copy.height()),
+            };
+            Ok::<_, Status>((copy, frame, image.region))
+        };
+        let (a, frame_a, region) = read(A)?;
+        let (b, frame_b, _) = read(B)?;
+        if self.suites.aborted(self.handle) {
+            return Ok(());
+        }
+        let (t_warp, t_blend) = params::positions(params, time)?;
+        let spec = params::spec(params, time, frame_a, frame_b)?;
+        let morph = MorphParams { t_warp, t_blend, filter: Filter::Bicubic, ..MorphParams::linked(0.0) };
+        let result = render(&a, &b, &spec, morph).map_err(|_| Status::FAILED)?;
+
+        let output = self.suites.clip_image(self.handle, kOfxImageEffectOutputClipName, time)?;
+        FloatImage::new(&output)?.write(window, &result, region.x1, region.y2)
+    }
 }

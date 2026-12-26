@@ -9,5 +9,11 @@ publish.workspace = true
 [lib]
 crate-type = ["cdylib"]
 
+[dependencies]
+metamorphia-core.workspace = true
+metamorphia-io.workspace = true
+rayon.workspace = true
+serde_json.workspace = true
+
 [lints]
 workspace = true

@@ -1,38 +1,28 @@
 #!/bin/sh
-# Renders the plug-in in a real Natron and checks the pixels.
-# Usage: tests/natron/smoke.sh <folder with NatronRenderer>. Needs python3 with Pillow and numpy.
+# Imports a project in a real Natron, animates it, saves it, reopens it in a second process,
+# renders it, and compares the frames with those of the command-line renderer.
+# Usage: tests/natron/smoke.sh <folder with NatronRenderer>. Needs python3 with OpenCV and numpy.
 set -eu
-natron=$1
+natron=$(cd "$1" && pwd)
 root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
-(cd "$root" && cargo xtask bundle-ofx "$work/ofx")
-export OFX_PLUGIN_PATH="$work/ofx" MM_IN="$work/in.png" MM_OUT="$work/out.png"
+(cd "$root" && cargo xtask bundle-ofx "$work/ofx" && cargo build --release -q -p metamorphia-cli)
+target=${CARGO_TARGET_DIR:-$root/target}
+export MM_WORK="$work" OPENCV_IO_ENABLE_OPENEXR=1
 
-python3 - <<'PY'
-import os
-from PIL import Image
-im = Image.new("RGB", (320, 180))
-im.putdata([(x * 255 // 319, y * 255 // 179, (x * 7 + y * 3) % 256) for y in range(180) for x in range(320)])
-im.save(os.environ["MM_IN"])
-PY
+python3 "$root/tests/natron/check.py" prepare
+"$target/release/metamorphia-cli" render "$work/a.exr" "$work/b.exr" --points "$work/points.mmph.json" \
+  --frames 5 --format exr --out "$work/cli" >/dev/null 2>&1
 
-# The exit code is no use: Natron 2.5.0 crashes on exit after any script. The pixels decide.
-timeout 100 "$natron/NatronRenderer" -t "$root/tests/natron/smoke.py" </dev/null >"$work/log" 2>&1 || true
-[ -f "$MM_OUT" ] || { tail -40 "$work/log"; echo "FAIL: nothing was rendered"; exit 1; }
+# Natron keeps its settings and caches in the home folder: use another one.
+mkdir "$work/home"
+run() { HOME="$work/home" OFX_PLUGIN_PATH="$work/ofx" timeout 100 "$natron/NatronRenderer" "$@" </dev/null; }
 
-python3 - <<'PY'
-import os
-import numpy as np
-from PIL import Image
-load = lambda p: np.asarray(Image.open(p).convert("RGB")) / 255.0
-decode = lambda v: np.where(v <= 0.04045, v / 12.92, ((v + 0.055) / 1.055) ** 2.4)
-encode = lambda v: np.where(v <= 0.0031308, v * 12.92, 1.055 * np.maximum(v, 0) ** (1 / 2.4) - 0.055)
-source = load(os.environ["MM_IN"])
-# The writer uses the project's size; the image sits at the bottom left.
-output = load(os.environ["MM_OUT"])[-180:, :320]
-worst = np.abs(output - encode(1 - decode(source))).max() * 255
-print(f"largest difference: {worst:.2f} of 255")
-raise SystemExit("FAIL" if worst > 1.5 else 0)
-PY
+# The exit code is no use: Natron 2.5.0 crashes on exit after any script. The results decide.
+run -t "$root/tests/natron/build.py" >"$work/build.log" 2>&1 || true
+grep '^MM ' "$work/build.log" || true
+[ -f "$work/saved.ntp" ] || { tail -40 "$work/build.log"; echo "FAIL: the project wasn't saved"; exit 1; }
+run -w Out 1-5 "$work/saved.ntp" >"$work/render.log" 2>&1 || true
+python3 "$root/tests/natron/check.py" compare || { tail -40 "$work/render.log"; echo FAIL; exit 1; }
 echo PASS

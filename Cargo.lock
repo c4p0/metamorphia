@@ -1913,6 +1913,12 @@ dependencies = [
 [[package]]
 name = "metamorphia-ofx"
 version = "0.0.1"
+dependencies = [
+ "metamorphia-core",
+ "metamorphia-io",
+ "rayon",
+ "serde_json",
+]
 
 [[package]]
 name = "miniz_oxide"
