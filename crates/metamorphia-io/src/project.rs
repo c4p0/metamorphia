@@ -1,4 +1,7 @@
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+};
 
 use metamorphia_core::MorphSpec;
 use serde::{Deserialize, Serialize};
@@ -38,6 +41,18 @@ impl Project {
             return Err(Error::Version { path: name(), found });
         }
         let mut project: Self = serde_json::from_str(&text).map_err(json)?;
+        // Editors find points by their number, so a repeated one gets the lowest that is free.
+        let mut used: HashSet<u32> = project.spec.pairs.iter().map(|p| p.id).collect();
+        let (mut seen, mut next) = (HashSet::new(), 0);
+        for pair in &mut project.spec.pairs {
+            if !seen.insert(pair.id) {
+                while !used.insert(next) {
+                    next += 1;
+                }
+                pair.id = next;
+                seen.insert(next);
+            }
+        }
         let folder = path.parent().unwrap_or(Path::new(""));
         for image in [&mut project.image_a, &mut project.image_b].into_iter().flatten() {
             *image = folder.join(&*image);
@@ -61,8 +76,9 @@ impl Project {
         // Through a second file, so that a failed write can't destroy the project.
         let mut partial = path.as_os_str().to_owned();
         partial.push(".part");
-        std::fs::write(&partial, text + "\n")
-            .and_then(|()| std::fs::rename(&partial, path))
-            .map_err(|source| Error::File { path: name(), source })
+        std::fs::write(&partial, text + "\n").and_then(|()| std::fs::rename(&partial, path)).map_err(|source| {
+            let _ = std::fs::remove_file(&partial);
+            Error::File { path: name(), source }
+        })
     }
 }

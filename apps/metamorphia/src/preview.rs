@@ -12,7 +12,7 @@ use eframe::{egui, egui_wgpu::RenderState};
 use metamorphia_core::{Filter, Image, Lattice, MorphParams, MorphSpec, MorphWarps, render};
 use metamorphia_gpu::{GpuError, GpuImage, GpuParams, GpuRenderer};
 
-use crate::picture::to_screen;
+use crate::{picture::to_screen, tasks::caught};
 
 #[derive(Clone)]
 pub struct Request {
@@ -63,7 +63,7 @@ impl Previewer {
                 while let Ok(newer) = inbox.try_recv() {
                     request = newer;
                 }
-                if outbox.send(run(&request, gpu.as_mut())).is_err() {
+                if outbox.send(caught(|| run(&request, gpu.as_mut()))).is_err() {
                     break;
                 }
                 ctx.request_repaint();

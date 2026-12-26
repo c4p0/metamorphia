@@ -30,7 +30,7 @@ impl Sequence {
 
     /// Whether exporting would replace a file.
     pub fn exists(&self) -> bool {
-        (0..self.frames).any(|i| self.path(i).exists())
+        (0..self.frames.max(2)).any(|i| self.path(i).exists())
     }
 
     /// Renders and writes the frames. `progress` runs after each and returns whether to go on;

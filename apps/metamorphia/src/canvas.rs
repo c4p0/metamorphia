@@ -148,7 +148,7 @@ pub fn show(
         // A dark rim under the light ring shows on any image.
         painter.circle_stroke(at, 5.5, Stroke::new(4.0, Color32::from_black_alpha(170)));
         painter.circle_stroke(at, 5.5, Stroke::new(2.0, colour));
-        let (corner, label) = (at + vec2(8.0, -8.0), (p.id + 1).to_string());
+        let (corner, label) = (at + vec2(8.0, -8.0), (u64::from(p.id) + 1).to_string());
         painter.text(corner + vec2(1.0, 1.0), Align2::LEFT_BOTTOM, &label, FontId::proportional(13.0), Color32::BLACK);
         painter.text(corner, Align2::LEFT_BOTTOM, label, FontId::proportional(13.0), colour);
     }

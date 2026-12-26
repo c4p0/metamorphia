@@ -6,9 +6,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, vec2};
+use eframe::egui::{Event, Key, Modifiers, PointerButton, Pos2, Rect, accesskit::Role, vec2};
 use eframe::egui_wgpu::{WgpuSetup, WgpuSetupCreateNew};
-use egui_kittest::{Harness, kittest::Queryable};
+use egui_kittest::{
+    Harness,
+    kittest::{NodeT, Queryable},
+};
 use metamorphia::{Action, App};
 use metamorphia_core::{DVec2, Image, MorphSpec, Side};
 use metamorphia_io::{Format, Project, Sequence, load, save};
@@ -38,7 +41,12 @@ fn folder(name: &str) -> PathBuf {
 }
 
 fn start() -> Ui {
-    let mut ui = Harness::builder().with_size(vec2(1300.0, 600.0)).build_ui_state(
+    start_with(0.25)
+}
+
+/// `step` is the time between frames in seconds.
+fn start_with(step: f32) -> Ui {
+    let mut ui = Harness::builder().with_size(vec2(1300.0, 600.0)).with_step_dt(step).build_ui_state(
         |ui, app: &mut Option<App>| {
             let ctx = ui.ctx().clone();
             app.get_or_insert_with(|| App::new(&ctx, None)).show(ui);
@@ -64,7 +72,10 @@ fn wait(ui: &mut Ui, what: &str, done: impl Fn(&App) -> bool) {
 }
 
 fn with_images(dir: &std::path::Path) -> Ui {
-    let mut ui = start();
+    open_images(start(), dir)
+}
+
+fn open_images(mut ui: Ui, dir: &std::path::Path) -> Ui {
     app(&mut ui).open_files(vec![dir.join("a.png"), dir.join("b.png")]);
     wait(&mut ui, "preview", |a| !a.is_busy() && a.result_size().is_some());
     ui
@@ -250,4 +261,85 @@ fn the_gpu_preview_looks_like_the_cpu_preview() {
     println!("{}", path.display());
     let worst = cpu.as_raw().iter().zip(gpu.as_raw()).map(|(a, b)| a.abs_diff(*b)).max().unwrap();
     assert!(worst <= 3, "the windows differ by {worst} of 255");
+}
+
+/// Opens the test images with a project file made of `spec`.
+fn with_project(name: &str, spec: &str) -> Ui {
+    let dir = folder(name);
+    let project = dir.join("test.mmph.json");
+    let text = format!(r#"{{"schema_version": 1, "image_a": "a.png", "image_b": "b.png", "spec": {spec}}}"#);
+    std::fs::write(&project, text).unwrap();
+    let mut ui = start();
+    app(&mut ui).open_project(project);
+    wait(&mut ui, "project", |a| !a.is_busy() && a.result_size().is_some());
+    ui
+}
+
+#[test]
+fn opening_a_project_changes_nothing() {
+    // More smoothing than the slider offers.
+    let mut ui = with_project("range", r#"{"lambda": 50.0, "pairs": []}"#);
+    ui.run_steps(3);
+    assert_eq!(points(&mut ui).lambda, 50.0);
+    assert!(!app(&mut ui).document().is_modified() && !app(&mut ui).document().can_undo());
+}
+
+#[test]
+fn unusual_point_numbers_work() {
+    let pairs = r#"{"pairs": [
+        {"id": 7, "a": [60, 60], "b": [60, 60]}, {"id": 7, "a": [200, 150], "b": [200, 150]},
+        {"id": 4294967295, "a": [250, 50], "b": [250, 50]}]}"#;
+    let mut ui = with_project("numbers", pairs);
+    // Of two points with the same number, the one that was clicked goes.
+    let target = at(&ui, Side::A, DVec2::new(200.0, 150.0));
+    click(&mut ui, target, PointerButton::Secondary);
+    let left: Vec<_> = points(&mut ui).pairs.iter().map(|p| p.a.x).collect();
+    assert_eq!(left, [60.0, 250.0]);
+    let target = at(&ui, Side::A, DVec2::new(250.0, 50.0));
+    click(&mut ui, target, PointerButton::Primary);
+}
+
+#[test]
+fn an_open_window_keeps_the_keyboard() {
+    let dir = folder("modal");
+    let mut ui = with_images(&dir);
+    let target = at(&ui, Side::A, DVec2::new(60.0, 60.0));
+    click(&mut ui, target, PointerButton::Primary);
+    act(&mut ui, Action::ExportSequence);
+    ui.key_press(Key::Delete);
+    ui.run_steps(2);
+    assert_eq!(points(&mut ui).pairs.len(), 1);
+}
+
+#[test]
+fn playback_keeps_its_speed_at_any_frame_rate() {
+    let dir = folder("speed");
+    let mut ui = open_images(start_with(1.0 / 360.0), &dir);
+    // One pass takes two seconds: half a second is a quarter of the way.
+    act(&mut ui, Action::TogglePlay);
+    ui.run_steps(178);
+    let shape = ui.get_by_role_and_label(Role::Slider, "Shape").accesskit_node().numeric_value().unwrap();
+    assert!((shape - 0.75).abs() < 0.02, "{shape}");
+}
+
+#[test]
+fn the_keyboard_follows_the_last_click() {
+    let dir = folder("focus");
+    let mut ui = with_images(&dir);
+    let point = DVec2::new(60.0, 60.0);
+    let target = at(&ui, Side::A, point);
+    click(&mut ui, target, PointerButton::Primary);
+    for (role, label) in [(Role::Slider, "Shape"), (Role::Button, "Play"), (Role::Button, "Pause")] {
+        let control = ui.get_by_role_and_label(role, label).rect().center();
+        click(&mut ui, control, PointerButton::Primary);
+    }
+    let before = points(&mut ui).pairs[0];
+    click(&mut ui, target, PointerButton::Primary);
+    assert_eq!(points(&mut ui).pairs, [before]);
+    ui.key_press(Key::ArrowRight);
+    ui.run_steps(2);
+    assert_eq!(points(&mut ui).pairs[0].a, before.a + DVec2::X);
+    ui.key_press(Key::Delete);
+    ui.run_steps(2);
+    assert!(points(&mut ui).pairs.is_empty());
 }

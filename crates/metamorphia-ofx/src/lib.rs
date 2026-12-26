@@ -3,6 +3,9 @@
 //! The only crate with `unsafe` code. `sys` is the C API, `suites` and `image` wrap it, `params`
 //! defines the parameters and `plugin` answers the host.
 
+// Its stand-ins for variadic functions depend on the platform's calling convention.
+#[cfg(all(test, target_os = "linux", target_arch = "x86_64"))]
+mod host_tests;
 mod image;
 mod params;
 mod plugin;

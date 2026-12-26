@@ -136,3 +136,28 @@ fn a_sequence_runs_from_a_to_b_and_can_stop() {
     assert!(!finished.unwrap());
     assert_eq!(written, 2);
 }
+
+#[test]
+fn repeated_point_numbers_are_replaced() {
+    let path = temp("numbers.mmph.json");
+    let pair = |id: u32| format!(r#"{{"id": {id}, "a": [1, 2], "b": [3, 4]}}"#);
+    let pairs = [5, 0, 5, 1, 5].map(pair).join(",");
+    std::fs::write(&path, format!(r#"{{"schema_version": 1, "spec": {{"pairs": [{pairs}]}}}}"#)).unwrap();
+    let ids: Vec<_> = Project::load(&path).unwrap().spec.pairs.iter().map(|p| p.id).collect();
+    assert_eq!(ids, [5, 0, 2, 1, 3]);
+}
+
+#[test]
+fn a_header_that_asks_for_too_much_memory_is_an_error() {
+    let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\x0dIHDR".to_vec();
+    png.extend([200_000u32, 200_000].map(u32::to_be_bytes).concat());
+    png.extend([16, 6, 0, 0, 0]); // 16-bit RGBA
+    let crc = png[12..].iter().fold(!0u32, |crc, byte| {
+        (0..8).fold(crc ^ u32::from(*byte), |c, _| if c & 1 == 1 { (c >> 1) ^ 0xedb8_8320 } else { c >> 1 })
+    });
+    png.extend((!crc).to_be_bytes());
+    png.extend(b"\0\0\0\0IDAT\x35\xaf\x06\x1e");
+    let path = temp("huge.png");
+    std::fs::write(&path, png).unwrap();
+    assert!(matches!(load(&path), Err(Error::TooLarge { width: 200_000, .. })), "{:?}", load(&path).err());
+}

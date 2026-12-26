@@ -75,14 +75,16 @@ impl Frame {
 }
 
 pub fn define(params: ParamSet) -> Result<()> {
-    let slider = |name, label: &CStr, hint: &CStr, default, max| {
+    let slider = |name, label: &CStr, hint: &CStr, max, limit| {
         let p = params.define(kOfxParamTypeDouble, name)?;
         p.set_string(kOfxPropLabel, 0, label)?;
         p.set_string(kOfxParamPropHint, 0, hint)?;
-        p.set_doubles(kOfxParamPropDefault, &[default])?;
-        for (low, high) in [(kOfxParamPropMin, kOfxParamPropMax), (kOfxParamPropDisplayMin, kOfxParamPropDisplayMax)] {
+        p.set_doubles(kOfxParamPropDefault, &[0.0])?;
+        for (low, high, end) in
+            [(kOfxParamPropMin, kOfxParamPropMax, limit), (kOfxParamPropDisplayMin, kOfxParamPropDisplayMax, max)]
+        {
             p.set_doubles(low, &[0.0])?;
-            p.set_doubles(high, &[max])?;
+            p.set_doubles(high, &[end])?;
         }
         Ok(p)
     };
@@ -93,14 +95,14 @@ pub fn define(params: ParamSet) -> Result<()> {
         Ok::<Properties, Status>(p)
     };
 
-    slider(SHAPE, c"Shape", c"0 has the shape of image A, 1 the shape of image B.", 0.0, 1.0)?;
+    slider(SHAPE, c"Shape", c"0 has the shape of image A, 1 the shape of image B.", 1.0, 1.0)?;
     let link = labelled(kOfxParamTypeBoolean, LINK, c"Link colour", c"Colours change together with the shape.")?;
     link.set_int(kOfxParamPropDefault, 1)?;
     slider(
         COLOUR,
         c"Colour",
         c"0 has the colours of image A, 1 those of image B. Used without Link colour.",
-        0.0,
+        1.0,
         1.0,
     )?;
 
@@ -137,7 +139,8 @@ pub fn define(params: ParamSet) -> Result<()> {
     )?;
     extra.set_int(kOfxParamPropAnimates, 0)?;
 
-    slider(SMOOTHING, c"Smoothing", c"0 passes exactly through the points; more bends the image less.", 0.0, 10.0)?;
+    // Projects may ask for more than the slider shows.
+    slider(SMOOTHING, c"Smoothing", c"0 passes exactly through the points; more bends the image less.", 10.0, 1e9)?;
     choice(params, PIN, c"Keep in place", c"What part of the outline doesn't move.", PINS.map(|p| p.1), 2)?;
     choice(params, FIT, c"Fit B", c"How image B covers image A.", FITS.map(|f| f.1), 0)?;
     choice(params, EDGE, c"Outside the image", c"What shows where an image ends.", EDGES.map(|e| e.1), 0)?;
@@ -284,6 +287,11 @@ pub fn import(params: ParamSet, time: f64, a: Frame, b: Frame) -> std::result::R
             for (i, (pa, pb)) in listed.iter().enumerate() {
                 params.set_double2(&point(Side::A, i), *pa)?;
                 params.set_double2(&point(Side::B, i), *pb)?;
+            }
+            // The rest count as new again, instead of keeping places from before.
+            for i in listed.len()..PAIRS {
+                params.set_double2(&point(Side::A, i), [0.0; 2])?;
+                params.set_double2(&point(Side::B, i), [0.0; 2])?;
             }
             params.set_string(EXTRA, &extra_text)?;
             params.set_double(SMOOTHING, spec.lambda)?;

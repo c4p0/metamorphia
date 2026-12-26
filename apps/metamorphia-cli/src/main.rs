@@ -1,6 +1,6 @@
 #![forbid(unsafe_code)]
 
-use std::{path::PathBuf, process::ExitCode};
+use std::{io::Write, path::PathBuf, process::ExitCode};
 
 use clap::{Parser, Subcommand};
 use metamorphia_io::{Format, Project, Sequence, load};
@@ -51,7 +51,7 @@ fn run(
     out: PathBuf,
     format: String,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    let Some(format) = Format::from_path(&PathBuf::from("x").with_extension(&format)) else {
+    let Some(format) = Format::from_extension(&format) else {
         return Err(format!("unknown format {format:?}; use png, tif or exr").into());
     };
     let spec = Project::load(&points)?.spec;
@@ -63,7 +63,8 @@ fn run(
                 frame.t, frame.folded_cells
             );
         }
-        println!("{} t={:.3}", frame.path.display(), frame.t);
+        // Whoever reads the list may stop early; the frames are still wanted.
+        let _ = writeln!(std::io::stdout(), "{} t={:.3}", frame.path.display(), frame.t);
         true
     })?;
     Ok(())

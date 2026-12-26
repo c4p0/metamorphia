@@ -12,6 +12,8 @@ fn main() -> Result<(), Box<dyn Error>> {
     }
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("..").canonicalize()?;
     let target = env::var_os("CARGO_TARGET_DIR").map_or_else(|| root.join("target"), PathBuf::from);
+    // The build runs in another folder.
+    let target = std::path::absolute(target)?;
     let output = args.next().map_or_else(|| target.join("ofx"), PathBuf::from);
 
     let (library, folder) = match (env::consts::OS, env::consts::ARCH) {
@@ -20,6 +22,7 @@ fn main() -> Result<(), Box<dyn Error>> {
     };
     let status = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
         .current_dir(&root)
+        .env("CARGO_TARGET_DIR", &target)
         .args(["build", "--release", "-p", "metamorphia-ofx"])
         .status()?;
     if !status.success() {

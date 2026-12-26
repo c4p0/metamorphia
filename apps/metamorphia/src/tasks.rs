@@ -2,6 +2,7 @@
 
 use std::{
     future::Future,
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
     sync::{
         Arc,
@@ -13,7 +14,7 @@ use std::{
 
 use eframe::egui;
 use metamorphia_core::{Filter, Image, MorphParams, MorphSpec, Side, render};
-use metamorphia_io::{Project, Sequence, load, save};
+use metamorphia_io::{Frame, Project, Sequence, load, save};
 use rfd::{AsyncFileDialog, FileHandle};
 
 use crate::picture::Picture;
@@ -103,8 +104,9 @@ impl Tasks {
         let proxy_side = self.proxy_side;
         let max_side = self.ctx.input(|i| i.max_texture_side);
         self.spawn(move || {
-            let picture =
-                load(&path).map(|i| Box::new(Picture::new(i, proxy_side, max_side))).map_err(|e| e.to_string());
+            let picture = caught(|| {
+                load(&path).map(|i| Box::new(Picture::new(i, proxy_side, max_side))).map_err(|e| e.to_string())
+            });
             Message::Loaded(side, path, picture)
         });
     }
@@ -127,9 +129,10 @@ impl Tasks {
     ) -> Export {
         self.spawn(move || {
             let params = MorphParams { t_blend, filter: Filter::Bicubic, ..MorphParams::linked(t_warp) };
-            let result = render(&a, &b, &spec, params)
-                .map_err(|e| e.to_string())
-                .and_then(|image| save(&path, &image).map_err(|e| e.to_string()));
+            let result = caught(|| {
+                let image = render(&a, &b, &spec, params).map_err(|e| e.to_string())?;
+                save(&path, &image).map_err(|e| e.to_string())
+            });
             Message::Exported(result.map(|()| Some(path.display().to_string())))
         });
         Export { total: 1, done: Arc::default(), stop: Arc::default() }
@@ -139,14 +142,36 @@ impl Tasks {
         let export = Export { total: sequence.frames, done: Arc::default(), stop: Arc::default() };
         let (done, stop, ctx) = (export.done.clone(), export.stop.clone(), self.ctx.clone());
         self.spawn(move || {
-            let result = sequence.export(&a, &b, &spec, |frame| {
+            let progress = |frame: Frame| {
                 done.store(frame.index + 1, Ordering::Relaxed);
                 ctx.request_repaint();
                 !stop.load(Ordering::Relaxed)
-            });
+            };
+            let result = caught(|| sequence.export(&a, &b, &spec, progress).map_err(|e| e.to_string()));
             let name = format!("{} frames in {}", sequence.frames, sequence.folder.display());
-            Message::Exported(result.map(|finished| finished.then_some(name)).map_err(|e| e.to_string()))
+            Message::Exported(result.map(|finished| finished.then_some(name)))
         });
         export
+    }
+}
+
+/// Turns a panic, for instance in an image decoder, into an error. Without an answer the interface
+/// would wait for ever.
+pub fn caught<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|panic| {
+        let text = panic.downcast_ref::<String>().map(String::as_str).or(panic.downcast_ref::<&str>().copied());
+        Err(format!("internal error: {}", text.unwrap_or("unknown")))
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_panic_is_an_error() {
+        assert_eq!(caught(|| Ok(1)), Ok(1));
+        let result = caught::<()>(|| panic!("bad {}", "file"));
+        assert_eq!(result, Err("internal error: bad file".into()));
     }
 }

@@ -6,7 +6,8 @@ use std::{
 use eframe::{
     egui::{
         self, Align, Color32, ComboBox, Context, Key, KeyboardShortcut, Layout, Modal, Modifiers, Panel, Rect,
-        RichText, Slider, TextureHandle, TextureId, TextureOptions, Ui, UiBuilder, ViewportCommand, vec2,
+        RichText, Slider, SliderClamping, TextureHandle, TextureId, TextureOptions, Ui, UiBuilder, ViewportCommand,
+        vec2,
     },
     egui_wgpu::RenderState,
 };
@@ -396,7 +397,7 @@ impl App {
         if !dropped.is_empty() {
             self.open_files(dropped);
         }
-        if self.question.is_none() {
+        if self.question.is_none() && !self.sequence_window {
             self.shortcuts(&ctx);
         }
 
@@ -518,7 +519,7 @@ impl App {
                 self.act(&ui.ctx().clone(), Action::TogglePlay);
             }
             ui.spacing_mut().slider_width = (ui.available_width() * 0.4).max(100.0);
-            if ui.add(Slider::new(&mut self.t, 0.0..=1.0).text("Shape").fixed_decimals(3)).changed() {
+            if ui.add(slider(&mut self.t, 1.0).text("Shape").fixed_decimals(3)).changed() {
                 self.playing = None;
             }
             let mut linked = self.t_blend.is_none();
@@ -527,16 +528,14 @@ impl App {
             }
             if let Some(blend) = &mut self.t_blend {
                 ui.spacing_mut().slider_width = 150.0;
-                ui.add(Slider::new(blend, 0.0..=1.0).text("Colour").fixed_decimals(3));
+                ui.add(slider(blend, 1.0).text("Colour").fixed_decimals(3));
             }
         });
         ui.horizontal_wrapped(|ui| {
             let mut spec: MorphSpec = self.document.spec().clone();
             ui.spacing_mut().slider_width = 120.0;
-            ui.add(
-                Slider::new(&mut spec.lambda, 0.0..=10.0).logarithmic(true).smallest_positive(0.001).text("Smoothing"),
-            )
-            .on_hover_text("0 passes exactly through the points; more bends the images less");
+            ui.add(slider(&mut spec.lambda, 10.0).logarithmic(true).smallest_positive(0.001).text("Smoothing"))
+                .on_hover_text("0 passes exactly through the points; more bends the images less");
             choice(
                 ui,
                 "Keep in place",
@@ -552,7 +551,7 @@ impl App {
             );
             if let Some((id, _)) = self.selected {
                 ui.separator();
-                ui.label(format!("Point {}", id + 1));
+                ui.label(format!("Point {}", u64::from(id) + 1));
                 if let Some(p) = spec.pairs.iter_mut().find(|p| p.id == id) {
                     ui.checkbox(&mut p.enabled, "Enabled");
                 }
@@ -715,7 +714,7 @@ impl App {
             ui.add(
                 Slider::new(&mut self.frames, 2..=1000)
                     .logarithmic(true)
-                    .clamping(egui::SliderClamping::Never)
+                    .clamping(SliderClamping::Never)
                     .text("Frames"),
             );
             self.frames = self.frames.clamp(2, 100_000);
@@ -794,6 +793,12 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
         self.show(ui);
     }
+}
+
+/// A slider from 0 that leaves the value alone until the user moves it. By default egui rounds and
+/// limits it in every frame.
+fn slider<T: egui::emath::Numeric>(value: &mut T, max: f64) -> Slider<'_> {
+    Slider::new(value, T::from_f64(0.0)..=T::from_f64(max)).clamping(SliderClamping::Edits)
 }
 
 fn choice<T: Copy + PartialEq>(ui: &mut Ui, label: &str, value: &mut T, options: &[(T, &str)]) {

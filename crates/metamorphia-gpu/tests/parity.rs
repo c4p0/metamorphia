@@ -78,3 +78,43 @@ fn an_image_that_is_too_large_is_an_error() {
     let strip = Image::new(20_000, 1, vec![[0.0; 4]; 20_000]).unwrap();
     assert_eq!(gpu.upload(&strip).err(), Some(GpuError::TooLarge(20_000, 1)));
 }
+
+#[test]
+fn matches_the_cpu_for_tiny_images_and_scattered_points() {
+    let Some(gpu) = renderer() else { return };
+    let mut state = 7u32;
+    let mut random = |n: u32| {
+        state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+        (state >> 16) % n
+    };
+    for case in 0..300 {
+        let mut size = || (1 + random(40) as usize, 1 + random(40) as usize);
+        let (a, b) = (size(), size());
+        let mut point = |(w, h): (usize, usize)| {
+            // Up to a quarter of the image outside it.
+            let mut along = |side: usize| (f64::from(random(1000)) / 1000.0 * 1.5 - 0.25) * side as f64;
+            DVec2::new(along(w), along(h))
+        };
+        let pairs = (0..case % 6).map(|id| PointPair { id, a: point(a), b: point(b), enabled: true }).collect();
+        let edge = if random(2) == 0 { EdgeMode::Clamp } else { EdgeMode::Transparent };
+        // Smooth pictures: in hard ones, 32-bit positions alone change a pixel a lot.
+        let picture = |(w, h): (usize, usize)| {
+            Image::from_fn(w, h, |x, y| {
+                [x as f32 / 40.0, y as f32 / 40.0, (x + y) as f32 / 80.0, 1.0 - x as f32 / 80.0]
+            })
+            .unwrap()
+        };
+        let (ia, ib) = (picture(a), picture(b));
+        let spec = MorphSpec { pairs, edge, lambda: 1e-3, ..Default::default() };
+        let filter = if random(2) == 0 { Filter::Bilinear } else { Filter::Bicubic };
+        let t = random(5) as f32 / 4.0;
+        let params = MorphParams { filter, ..MorphParams::linked(t) };
+        let cpu = render(&ia, &ib, &spec, params).unwrap();
+        let warps = MorphWarps::new(&spec, a, b, t, params.lattice_step).unwrap();
+        let (ga, gb) = (gpu.upload(&ia).unwrap(), gpu.upload(&ib).unwrap());
+        let out = gpu.render(&ga, &gb, &warps, GpuParams { t_blend: t, filter, edge }).unwrap();
+        for (c, g) in cpu.pixels().iter().flatten().zip(out.pixels().iter().flatten()) {
+            assert!((c - g).abs() < 5e-3, "case {case}: {c} {g}, {a:?} {b:?} {filter:?} t={t} {spec:?}");
+        }
+    }
+}

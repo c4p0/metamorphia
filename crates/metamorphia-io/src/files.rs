@@ -1,9 +1,12 @@
 use std::path::Path;
 
-use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Rgba};
+use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Limits, Rgba};
 use metamorphia_core::Image;
 
 use crate::{Error, linear_to_srgb, srgb_to_linear};
+
+/// About 23 000 x 23 000, which takes 8 GiB as RGBA floats.
+const MAX_PIXELS: u64 = 1 << 29;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -23,7 +26,11 @@ impl Format {
     }
 
     pub fn from_path(path: &Path) -> Option<Self> {
-        match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
+        Self::from_extension(path.extension()?.to_str()?)
+    }
+
+    pub fn from_extension(extension: &str) -> Option<Self> {
+        match extension.to_ascii_lowercase().as_str() {
             "png" => Some(Self::Png16),
             "tif" | "tiff" => Some(Self::Tiff16),
             "exr" => Some(Self::Exr),
@@ -41,6 +48,14 @@ pub fn load(path: &Path) -> Result<Image, Error> {
     let reader = ImageReader::open(path).map_err(io)?.with_guessed_format().map_err(io)?;
     let linear = reader.format() == Some(ImageFormat::OpenExr);
     let mut decoder = reader.into_decoder().map_err(bad)?;
+    // A damaged header can ask for more memory than there is, which would end the program.
+    let (w, h) = decoder.dimensions();
+    if u64::from(w) * u64::from(h) > MAX_PIXELS {
+        return Err(Error::TooLarge { path: name(), width: w, height: h });
+    }
+    let mut limits = Limits::no_limits();
+    limits.max_alloc = Some(MAX_PIXELS * 16);
+    decoder.set_limits(limits).map_err(bad)?;
     let orientation = decoder.orientation().map_err(bad)?;
     let mut decoded = DynamicImage::from_decoder(decoder).map_err(bad)?;
     decoded.apply_orientation(orientation);

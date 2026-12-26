@@ -26,6 +26,8 @@ pub enum Error {
     Morph(#[from] metamorphia_core::MorphError),
     #[error("{path}: the image is empty")]
     Empty { path: String },
+    #[error("{path}: {width} x {height} pixels are too many")]
+    TooLarge { path: String, width: u32, height: u32 },
     #[error("{0}: can't write this file type; use .png, .tif or .exr")]
     Format(String),
     #[error("{path}: project version {found} is newer than this program understands ({SCHEMA_VERSION})")]

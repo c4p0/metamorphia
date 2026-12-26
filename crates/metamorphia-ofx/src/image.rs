@@ -48,7 +48,7 @@ impl<'a> FloatImage<'a> {
             bounds,
             row_bytes,
             unpremultiplied: p.string_is(kOfxImageEffectPropPreMultiplication, kOfxImageUnPreMultiplied)?,
-            region: p.rect(kOfxImagePropRegionOfDefinition).unwrap_or(bounds),
+            region: p.rect(kOfxImagePropRegionOfDefinition).map_or(bounds, |region| finite(region, bounds)),
             scale: p.double2(kOfxImageEffectPropRenderScale)?.map(positive),
             pixel_aspect: positive(p.double(kOfxImagePropPixelAspectRatio)?),
             image: PhantomData,
@@ -113,7 +113,7 @@ impl<'a> FloatImage<'a> {
             })
             .collect::<Option<_>>()
             .ok_or(Status::FAILED)?;
-        let width = usize::try_from(region.x2 - region.x1).map_err(|_| Status::FAILED)?;
+        let width = usize::try_from(i64::from(region.x2) - i64::from(region.x1)).map_err(|_| Status::FAILED)?;
         rows.into_par_iter().for_each(|(y, out)| {
             if y < region.y1 || y >= region.y2 {
                 out.fill([0.0; 4]);
@@ -132,6 +132,18 @@ impl<'a> FloatImage<'a> {
             }
         });
         Ok(())
+    }
+}
+
+/// Some clips cover everything, such as a plain colour. Of those, what the host delivered counts.
+fn finite(region: OfxRectI, bounds: OfxRectI) -> OfxRectI {
+    // The flags are the ends of the integers; hosts may have scaled them.
+    let pick = |v: i32, bound: i32| if v.unsigned_abs() >= 1 << 30 { bound } else { v };
+    OfxRectI {
+        x1: pick(region.x1, bounds.x1),
+        y1: pick(region.y1, bounds.y1),
+        x2: pick(region.x2, bounds.x2),
+        y2: pick(region.y2, bounds.y2),
     }
 }
 
