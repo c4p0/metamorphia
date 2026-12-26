@@ -161,3 +161,30 @@ fn a_header_that_asks_for_too_much_memory_is_an_error() {
     std::fs::write(&path, png).unwrap();
     assert!(matches!(load(&path), Err(Error::TooLarge { width: 200_000, .. })), "{:?}", load(&path).err());
 }
+
+#[test]
+fn frames_are_reported_in_order_and_errors_end_the_export() {
+    let image = Image::from_fn(8, 6, |x, y| [x as f32 / 7.0, y as f32 / 5.0, 0.0, 1.0]).unwrap();
+    let folder = temp("order");
+    let _ = std::fs::remove_dir_all(&folder);
+    let sequence = Sequence { folder, frames: 40, format: Format::Png16 };
+    let mut seen = Vec::new();
+    let mut record = |sequence: &Sequence| {
+        seen.clear();
+        let result = sequence.export(&image, &image, &MorphSpec::default(), |frame| {
+            assert!(frame.path.is_file());
+            seen.push(frame.index);
+            true
+        });
+        (result, seen.clone())
+    };
+    let (result, indices) = record(&sequence);
+    assert!(result.unwrap());
+    assert!(indices.into_iter().eq(0..40));
+    // A folder in the place of the fourth frame can't be replaced.
+    std::fs::remove_file(sequence.path(3)).unwrap();
+    std::fs::create_dir(sequence.path(3)).unwrap();
+    let (result, indices) = record(&sequence);
+    assert!(result.is_err());
+    assert_eq!(indices, [0, 1, 2]);
+}

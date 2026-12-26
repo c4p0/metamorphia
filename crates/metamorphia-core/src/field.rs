@@ -37,16 +37,36 @@ impl Lattice {
 
     /// Covers `width` x `height` pixels with cells of `step` pixels.
     pub fn new(field: &impl WarpField, width: usize, height: usize, step: usize) -> Self {
+        let [lattice] = Self::evaluate(|p| [field.map(p)], width, height, step);
+        lattice
+    }
+
+    /// One lattice for each of the two positions that `field` returns.
+    pub(crate) fn pair(
+        field: impl Fn(DVec2) -> [DVec2; 2] + Sync,
+        width: usize,
+        height: usize,
+        step: usize,
+    ) -> [Self; 2] {
+        Self::evaluate(field, width, height, step)
+    }
+
+    fn evaluate<const N: usize>(
+        field: impl Fn(DVec2) -> [DVec2; N] + Sync,
+        width: usize,
+        height: usize,
+        step: usize,
+    ) -> [Self; N] {
         let step = step.max(1);
         let cols = width.div_ceil(step) + 1;
         let rows = height.div_ceil(step) + 1;
-        let mut nodes = vec![DVec2::ZERO; cols * rows];
+        let mut nodes = vec![[DVec2::ZERO; N]; cols * rows];
         nodes.par_chunks_exact_mut(cols).enumerate().for_each(|(j, row)| {
             for (i, node) in row.iter_mut().enumerate() {
-                *node = field.map(DVec2::new((i * step) as f64, (j * step) as f64));
+                *node = field(DVec2::new((i * step) as f64, (j * step) as f64));
             }
         });
-        Self { step: step as f64, cols, rows, nodes }
+        std::array::from_fn(|k| Self { step: step as f64, cols, rows, nodes: nodes.iter().map(|n| n[k]).collect() })
     }
 
     /// Distance between nodes in pixels.
@@ -62,14 +82,6 @@ impl Lattice {
     /// Source positions at the cell corners, row by row.
     pub fn nodes(&self) -> &[DVec2] {
         &self.nodes
-    }
-
-    /// Applies an affine map to every source position.
-    pub(crate) fn then(mut self, f: impl Fn(DVec2) -> DVec2) -> Self {
-        for node in &mut self.nodes {
-            *node = f(*node);
-        }
-        self
     }
 
     /// The field along the horizontal line at `y`.

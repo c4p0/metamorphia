@@ -3,7 +3,7 @@ use glam::DVec2;
 use crate::{
     Image, Lattice, WarpField,
     field::FoldReport,
-    points::{MorphSpec, Placement, Side},
+    points::{EdgeMode, MorphSpec, Placement, Side},
     sample::{Filter, sample},
     tps::ThinPlateSpline,
 };
@@ -55,11 +55,13 @@ impl MorphWarps {
         }
         let (a, b, placement) = canvas_points(spec, size_a, size_b);
         let shape: Vec<DVec2> = a.iter().zip(&b).map(|(a, b)| a.lerp(*b, f64::from(t_warp))).collect();
-        let [to_a, to_b] = ThinPlateSpline::fit(&shape, [&a, &b], spec.lambda).ok_or(MorphError::Unsolvable)?;
-        Ok(Self {
-            to_a: Lattice::new(&to_a, size_a.0, size_a.1, step),
-            to_b: Lattice::new(&to_b, size_a.0, size_a.1, step).then(|p| placement.to_image(p)),
-        })
+        let splines = ThinPlateSpline::fit(&shape, [&a, &b], spec.lambda).ok_or(MorphError::Unsolvable)?;
+        let field = |p| {
+            let [a, b] = ThinPlateSpline::map_all(&splines, p);
+            [a, placement.to_image(b)]
+        };
+        let [to_a, to_b] = Lattice::pair(field, size_a.0, size_a.1, step);
+        Ok(Self { to_a, to_b })
     }
 
     /// The lattices that map the canvas to the pixels of A and of B.
@@ -71,6 +73,50 @@ impl MorphWarps {
     pub fn folds(&self) -> [FoldReport; 2] {
         [self.to_a.folds(), self.to_b.folds()]
     }
+
+    /// The same as [`render`], for the images and the position that these warps are for.
+    pub fn render(
+        &self,
+        a: &Image,
+        b: &Image,
+        t_blend: f32,
+        filter: Filter,
+        edge: EdgeMode,
+    ) -> Result<Image, MorphError> {
+        check_blend(t_blend)?;
+        let look = Look { blend: t_blend, filter, edge };
+        Ok(Image::from_finite_rows(a.width(), a.height(), |y, row| self.row(a, b, look, y, row)))
+    }
+
+    fn row(&self, a: &Image, b: &Image, Look { blend, filter, edge }: Look, y: usize, row: &mut [[f32; 4]]) {
+        let y = y as f64 + 0.5;
+        // An image that doesn't show isn't sampled: the ends of the morph are exact.
+        if blend < 1.0 {
+            let line = self.to_a.line(y);
+            for (x, out) in row.iter_mut().enumerate() {
+                *out = sample(a, line.map(x as f64 + 0.5), filter, edge);
+            }
+        }
+        if blend > 0.0 {
+            let line = self.to_b.line(y);
+            for (x, out) in row.iter_mut().enumerate() {
+                let cb = sample(b, line.map(x as f64 + 0.5), filter, edge);
+                *out = if blend == 1.0 { cb } else { std::array::from_fn(|c| out[c] * (1.0 - blend) + cb[c] * blend) };
+            }
+        }
+    }
+}
+
+/// How the warped images are read and mixed.
+#[derive(Clone, Copy)]
+struct Look {
+    blend: f32,
+    filter: Filter,
+    edge: EdgeMode,
+}
+
+fn check_blend(t: f32) -> Result<(), MorphError> {
+    if (0.0..=1.0).contains(&t) { Ok(()) } else { Err(MorphError::Position) }
 }
 
 /// All points of A and of B on the canvas, pinned ones included.
@@ -121,28 +167,9 @@ pub fn row_renderer<'a>(
     spec: &MorphSpec,
     params: MorphParams,
 ) -> Result<impl Fn(usize, &mut [[f32; 4]]) + Sync + 'a, MorphError> {
-    let blend = params.t_blend;
-    if !(0.0..=1.0).contains(&blend) {
-        return Err(MorphError::Position);
-    }
-    let size = (a.width(), a.height());
-    let warps = MorphWarps::new(spec, size, (b.width(), b.height()), params.t_warp, params.lattice_step)?;
-    let edge = spec.edge;
-    Ok(move |y: usize, row: &mut [[f32; 4]]| {
-        let y = y as f64 + 0.5;
-        // An image that doesn't show isn't sampled: the ends of the morph are exact.
-        if blend < 1.0 {
-            let line = warps.to_a.line(y);
-            for (x, out) in row.iter_mut().enumerate() {
-                *out = sample(a, line.map(x as f64 + 0.5), params.filter, edge);
-            }
-        }
-        if blend > 0.0 {
-            let line = warps.to_b.line(y);
-            for (x, out) in row.iter_mut().enumerate() {
-                let cb = sample(b, line.map(x as f64 + 0.5), params.filter, edge);
-                *out = if blend == 1.0 { cb } else { std::array::from_fn(|c| out[c] * (1.0 - blend) + cb[c] * blend) };
-            }
-        }
-    })
+    check_blend(params.t_blend)?;
+    let look = Look { blend: params.t_blend, filter: params.filter, edge: spec.edge };
+    let sizes = [a, b].map(|i| (i.width(), i.height()));
+    let warps = MorphWarps::new(spec, sizes[0], sizes[1], params.t_warp, params.lattice_step)?;
+    Ok(move |y: usize, row: &mut [[f32; 4]]| warps.row(a, b, look, y, row))
 }

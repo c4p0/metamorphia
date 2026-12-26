@@ -9,7 +9,7 @@ use std::{
 };
 
 use eframe::{egui, egui_wgpu::RenderState};
-use metamorphia_core::{Filter, Image, Lattice, MorphParams, MorphSpec, MorphWarps, render};
+use metamorphia_core::{Filter, Image, Lattice, MorphSpec, MorphWarps};
 use metamorphia_gpu::{GpuError, GpuImage, GpuParams, GpuRenderer};
 
 use crate::{picture::to_screen, tasks::caught};
@@ -115,7 +115,6 @@ fn run(r: &Request, gpu: Option<&mut Gpu>) -> Result<Rendered, String> {
     if let Some(texture) = gpu.and_then(|g| g.render(r, &warps).ok()) {
         return Ok(Rendered { picture: Frame::Gpu(texture), folded });
     }
-    let params = MorphParams { t_blend: r.t_blend, lattice_step: step, ..MorphParams::linked(r.t_warp) };
-    let image = render(&r.a, &r.b, &r.spec, params).map_err(|e| e.to_string())?;
+    let image = warps.render(&r.a, &r.b, r.t_blend, Filter::Bilinear, r.spec.edge).map_err(|e| e.to_string())?;
     Ok(Rendered { picture: Frame::Cpu(to_screen(&image)), folded })
 }

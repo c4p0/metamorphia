@@ -47,3 +47,22 @@ mediana de 17 fotogramas, dos rondas. "Al inicio" es la primera versión del plu
 |---|---|---|---|
 | 1080p | 45-48 | 42 | 40 |
 | 4K | 165 | 154-155 | 156 |
+
+## Optimizaciones tras la auditoría (2026-12-26)
+
+Mismo equipo, 100 puntos. Los resultados son idénticos bit a bit a los anteriores (27 fotogramas en PNG, TIFF y EXR).
+Sustituyen a las cifras de CPU de arriba.
+
+| ms | Antes | Ahora |
+|---|---|---|
+| Rejillas, 1080p, 4 px | 10,3 | 6,6 |
+| 1080p, preview / final | 9,3 / 23,7 | 8,3 / 20,6 |
+| 4K, preview / final | 37 / 91 | 30 / 77,5 |
+| Guardar 4K: PNG / TIFF / EXR | 270 / 130 / 193 | 140 / 25 / 166 |
+| Leer 4K: PNG / TIFF | 271 / 123 | 141 / 40 |
+
+**Export 4K con la CLI** (25 fotogramas PNG, dos ejecuciones): de 8,6 s a 2,4 s. Se escriben varios fotogramas a la vez,
+así que la memoria máxima sube de 0,6 a 1,5 GB; el número se limita para no pasar de unos 2 GiB en fotogramas.
+
+- Las rejillas de A y B comparten los logaritmos, y cada fotograma exportado las calcula una sola vez.
+- La conversión de color al leer y guardar usa todos los hilos.

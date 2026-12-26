@@ -1,12 +1,16 @@
 use std::path::Path;
 
-use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Limits, Rgba};
+use image::{DynamicImage, ImageBuffer, ImageDecoder, ImageFormat, ImageReader, Limits};
 use metamorphia_core::Image;
+use rayon::prelude::*;
 
 use crate::{Error, linear_to_srgb, srgb_to_linear};
 
 /// About 23 000 x 23 000, which takes 8 GiB as RGBA floats.
 const MAX_PIXELS: u64 = 1 << 29;
+
+/// Pixels that a thread converts at a time.
+const CHUNK: usize = 1 << 14;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Format {
@@ -60,16 +64,19 @@ pub fn load(path: &Path) -> Result<Image, Error> {
     let mut decoded = DynamicImage::from_decoder(decoder).map_err(bad)?;
     decoded.apply_orientation(orientation);
 
-    let pixels = decoded.into_rgba32f();
-    let (w, h) = (pixels.width() as usize, pixels.height() as usize);
-    let pixels = pixels
-        .pixels()
-        .map(|p| {
-            let [r, g, b, a] = p.0;
-            if linear { [r, g, b, a] } else { [srgb_to_linear(r) * a, srgb_to_linear(g) * a, srgb_to_linear(b) * a, a] }
-        })
-        .collect();
-    Image::new(w, h, pixels).ok_or_else(|| Error::Empty { path: name() })
+    let decoded = decoded.into_rgba32f();
+    let (w, h) = (decoded.width() as usize, decoded.height() as usize);
+    let (pixels, _) = decoded.as_chunks::<4>();
+    Image::from_rows(w, h, |y, out| {
+        for (out, &[r, g, b, a]) in out.iter_mut().zip(&pixels[y * w..]) {
+            *out = if linear {
+                [r, g, b, a]
+            } else {
+                [srgb_to_linear(r) * a, srgb_to_linear(g) * a, srgb_to_linear(b) * a, a]
+            };
+        }
+    })
+    .ok_or_else(|| Error::Empty { path: name() })
 }
 
 /// Writes an image in the format its extension names, without an orientation tag.
@@ -77,24 +84,26 @@ pub fn save(path: &Path, image: &Image) -> Result<(), Error> {
     let name = || path.display().to_string();
     let format = Format::from_path(path).ok_or_else(|| Error::Format(name()))?;
     let (w, h) = (image.width() as u32, image.height() as u32);
-    let px = |x: u32, y: u32| image.pixels()[y as usize * image.width() + x as usize];
     let result = match format {
         Format::Exr => {
-            let buffer = ImageBuffer::from_fn(w, h, |x, y| Rgba(px(x, y)));
-            DynamicImage::ImageRgba32F(buffer).save_with_format(path, ImageFormat::OpenExr)
+            let buffer = ImageBuffer::from_raw(w, h, image.pixels().as_flattened().to_vec());
+            buffer.map(DynamicImage::ImageRgba32F).map(|i| i.save_with_format(path, ImageFormat::OpenExr))
         }
         Format::Png16 | Format::Tiff16 => {
-            let buffer = ImageBuffer::from_fn(w, h, |x, y| {
-                let [r, g, b, a] = px(x, y);
-                let a = a.clamp(0.0, 1.0);
-                let encode = |v: f32| if a > 0.0 { quantize(linear_to_srgb((v / a).clamp(0.0, 1.0))) } else { 0 };
-                Rgba([encode(r), encode(g), encode(b), quantize(a)])
+            let mut samples = vec![0; image.pixels().len() * 4];
+            samples.par_chunks_mut(CHUNK * 4).zip(image.pixels().par_chunks(CHUNK)).for_each(|(out, pixels)| {
+                for (out, &[r, g, b, a]) in out.as_chunks_mut().0.iter_mut().zip(pixels) {
+                    let a = a.clamp(0.0, 1.0);
+                    let encode = |v: f32| if a > 0.0 { quantize(linear_to_srgb((v / a).clamp(0.0, 1.0))) } else { 0 };
+                    *out = [encode(r), encode(g), encode(b), quantize(a)];
+                }
             });
+            let buffer = ImageBuffer::from_raw(w, h, samples);
             let format = if format == Format::Png16 { ImageFormat::Png } else { ImageFormat::Tiff };
-            DynamicImage::ImageRgba16(buffer).save_with_format(path, format)
+            buffer.map(DynamicImage::ImageRgba16).map(|i| i.save_with_format(path, format))
         }
     };
-    result.map_err(|source| Error::Image { path: name(), source })
+    result.ok_or_else(|| Error::Empty { path: name() })?.map_err(|source| Error::Image { path: name(), source })
 }
 
 fn quantize(v: f32) -> u16 {

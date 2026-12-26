@@ -43,16 +43,22 @@ fn shrink(image: &Image, longest: usize) -> Image {
     let (w, h) = (size(image.width()), size(image.height()));
     let columns = coverage(image.width(), w);
     let rows = coverage(image.height(), h);
-    let narrow: Vec<[f32; 4]> = image
-        .pixels()
-        .chunks_exact(image.width())
-        .flat_map(|row| columns.iter().map(move |(start, weights)| average(weights, |i| row[start + i])))
-        .collect();
-    Image::from_fn(w, h, |x, y| {
-        let (start, weights) = &rows[y];
-        average(weights, |i| narrow[(start + i) * w + x])
-    })
-    .expect("both sides are at least 1")
+    let narrow = Image::from_rows(w, image.height(), |y, out| {
+        let row = &image.pixels()[y * image.width()..];
+        for (out, (start, weights)) in out.iter_mut().zip(&columns) {
+            *out = average(weights, |i| row[start + i]);
+        }
+    });
+    narrow
+        .and_then(|narrow| {
+            Image::from_rows(w, h, |y, out| {
+                let (start, weights) = &rows[y];
+                for (x, out) in out.iter_mut().enumerate() {
+                    *out = average(weights, |i| narrow.pixels()[(start + i) * w + x]);
+                }
+            })
+        })
+        .expect("both sides are at least 1")
 }
 
 /// For each of `new` cells over `old` pixels: the first pixel it covers and the share of each.

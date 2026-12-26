@@ -1905,6 +1905,7 @@ version = "0.0.1"
 dependencies = [
  "image",
  "metamorphia-core",
+ "rayon",
  "serde",
  "serde_json",
  "thiserror 2.0.24",

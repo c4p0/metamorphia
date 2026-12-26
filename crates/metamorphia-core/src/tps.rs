@@ -114,15 +114,31 @@ impl ThinPlateSpline {
 
 impl WarpField for ThinPlateSpline {
     fn map(&self, p: DVec2) -> DVec2 {
-        let q = (p - self.origin) * self.inv_scale;
-        let mut d = self.constant;
-        for (axis, slope) in self.linear {
-            d += slope * axis.dot(q);
+        let [q] = Self::map_all(std::array::from_ref(self), p);
+        q
+    }
+}
+
+impl ThinPlateSpline {
+    /// Evaluates splines from the same [`fit`](Self::fit), which share their centres: each kernel,
+    /// the expensive part, is computed once.
+    pub(crate) fn map_all<const N: usize>(splines: &[Self; N], p: DVec2) -> [DVec2; N] {
+        let Some(first) = splines.first() else { return [p; N] };
+        let q = (p - first.origin) * first.inv_scale;
+        let mut d = std::array::from_fn(|k| {
+            let mut d = splines[k].constant;
+            for (axis, slope) in splines[k].linear {
+                d += slope * axis.dot(q);
+            }
+            d
+        });
+        for (i, (centre, _)) in first.terms.iter().enumerate() {
+            let value = kernel(q.distance_squared(*centre));
+            for (d, spline) in d.iter_mut().zip(splines) {
+                *d += spline.terms[i].1 * value;
+            }
         }
-        for (centre, weight) in &self.terms {
-            d += *weight * kernel(q.distance_squared(*centre));
-        }
-        p + d
+        d.map(|d| p + d)
     }
 }
 
