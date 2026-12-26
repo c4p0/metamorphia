@@ -96,7 +96,7 @@ fn projects_survive_a_round_trip_and_newer_ones_are_refused() {
     let mut project = Project::new(MorphSpec { pairs: vec![pair], lambda: 0.2, ..Default::default() });
     let path = temp("p.mmph.json");
     project.image_a = Some(path.with_file_name("face.png"));
-    project.image_b = Some("/elsewhere/b.png".into());
+    project.image_b = Some(if cfg!(windows) { r"C:\elsewhere\b.png" } else { "/elsewhere/b.png" }.into());
     project.save(&path).unwrap();
     assert_eq!(Project::load(&path).unwrap(), project);
     // The folder can move: the image next to the project is stored by name.
@@ -187,4 +187,26 @@ fn frames_are_reported_in_order_and_errors_end_the_export() {
     let (result, indices) = record(&sequence);
     assert!(result.is_err());
     assert_eq!(indices, [0, 1, 2]);
+}
+
+#[test]
+fn a_project_that_cannot_be_saved_leaves_nothing_behind() {
+    let folder = temp("unsaved");
+    let _ = std::fs::remove_dir_all(&folder);
+    // A folder in the project's place can't be replaced by a file.
+    let path = folder.join("morph.mmph.json");
+    std::fs::create_dir_all(&path).unwrap();
+    assert!(Project::new(MorphSpec::default()).save(&path).is_err());
+    let names: Vec<_> = std::fs::read_dir(&folder).unwrap().map(|e| e.unwrap().file_name()).collect();
+    assert_eq!(names, ["morph.mmph.json"]);
+}
+
+#[test]
+fn projects_can_move_between_systems() {
+    let path = temp("moved.mmph.json");
+    let image_a = Some(path.with_file_name("photos").join("faces").join("a.png"));
+    let project = Project { image_a, ..Project::new(MorphSpec::default()) };
+    project.save(&path).unwrap();
+    assert!(std::fs::read_to_string(&path).unwrap().contains(r#""image_a": "photos/faces/a.png""#));
+    assert_eq!(Project::load(&path).unwrap().image_a, project.image_a);
 }

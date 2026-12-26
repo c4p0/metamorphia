@@ -1,5 +1,6 @@
 use std::{
     collections::HashSet,
+    ffi::OsStr,
     path::{Path, PathBuf},
 };
 
@@ -69,7 +70,8 @@ impl Project {
             if !folder.as_os_str().is_empty()
                 && let Ok(relative) = image.strip_prefix(folder)
             {
-                *image = relative.to_owned();
+                // Every system reads `/`, only Windows reads `\`.
+                *image = relative.iter().collect::<Vec<_>>().join(OsStr::new("/")).into();
             }
         }
         let text = serde_json::to_string_pretty(&stored).map_err(|source| Error::Json { path: name(), source })?;

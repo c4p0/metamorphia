@@ -19,6 +19,16 @@ jobs:
         env:
           METAMORPHIA_REQUIRE_GPU: 1
       - run: cargo xtask bundle-ofx
+  platforms:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup toolchain install stable --profile minimal && rustup default stable
+      - run: cargo test --workspace --locked --no-fail-fast
   benches:
     runs-on: ubuntu-latest
     steps:
