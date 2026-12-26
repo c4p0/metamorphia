@@ -5,6 +5,9 @@
 the pace are scripted; the pictures are what the app shows. `./make.sh` makes both files again; it needs a
 GPU and ffmpeg.
 
+`social.jpg` is the repository's social preview; `social.py` makes it. GitHub only takes it by hand, in
+Settings, General, Social preview.
+
 Open the project with `cargo run --release -p metamorphia -- docs/demo/cat-lion.mmph.json`.
 
 | File | Photo | Author | Terms |
