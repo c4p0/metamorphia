@@ -236,11 +236,11 @@ pub fn update_visibility(params: ParamSet, time: f64) -> Result<()> {
 pub fn place_new(params: ParamSet, time: f64, a: Frame, b: Frame) -> Result<()> {
     let mut spec = spec(params, time, a, b)?;
     let mut unplaced = Vec::new();
-    for i in 0..count(params, time)? {
+    for (i, pair) in spec.pairs.iter_mut().enumerate().take(count(params, time)?) {
         if params.double2(&point(Side::A, i), time)? == [0.0; 2]
             && params.double2(&point(Side::B, i), time)? == [0.0; 2]
         {
-            spec.pairs[i].enabled = false;
+            pair.enabled = false;
             unplaced.push(i);
         }
     }
