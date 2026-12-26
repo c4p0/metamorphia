@@ -3,6 +3,10 @@
 Point-driven image morphing in Rust: mark matching features in two images and render the
 in-between frames. Early development: a desktop app, a command-line renderer and an OpenFX plug-in.
 
+![A cat turns into a lion: points are marked on both photos in the app, then the Shape slider moves](docs/demo/demo.webp)
+
+[The same demo as a sharper MP4](docs/demo/demo.mp4). [Sources and how to make it again](docs/demo/README.md).
+
 ```sh
 cargo run --release -p metamorphia                 # or: ... -- a.png b.png
 ```
