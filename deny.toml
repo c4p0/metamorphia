@@ -6,7 +6,7 @@ allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Zlib", "Un
 crate = "epaint_default_fonts"
 allow = ["OFL-1.1", "Ubuntu-font-1.0"]
 
-# Our own crates have no licence yet; `publish = false` marks them as private.
+# The list above is for dependencies. Our own crates (`publish = false`) are AGPL-3.0-or-later.
 [licenses.private]
 ignore = true
 

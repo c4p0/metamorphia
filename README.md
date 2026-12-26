@@ -51,4 +51,13 @@ animated; an imported project may have more.
 `tests/natron/smoke.sh <Natron folder>` compares Natron's frames with the command line's.
 `tests/natron/gui.py` tries the handles in Natron 2.6's window.
 
-The licence is not decided yet: all rights reserved for now.
+## Licence
+
+Copyright (C) 2026 c4p0
+
+MetaMorphia is free software: you can redistribute it and/or modify it under the terms of the GNU Affero
+General Public License as published by the Free Software Foundation, either version 3 of the License,
+or (at your option) any later version. It comes without any warranty. See [LICENSE](LICENSE).
+
+Not covered by it: the OpenFX headers in `crates/metamorphia-ofx/openfx-1.5.1` (BSD 3-Clause, see their
+`LICENSE.md`) and the photos in `docs/demo` (public domain, see [their sources](docs/demo/README.md)).
