@@ -18,7 +18,7 @@ pub mod tps;
 pub use field::{FoldReport, Lattice, WarpField};
 pub use glam::DVec2;
 pub use image::Image;
-pub use morph::{MorphError, MorphParams, MorphWarps, counterpart, render};
+pub use morph::{MorphError, MorphParams, MorphWarps, counterpart, render, row_renderer};
 pub use points::{EdgeMode, FitMode, MorphSpec, PinMode, PointPair, Side};
 pub use sample::Filter;
 pub use tps::ThinPlateSpline;

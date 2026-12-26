@@ -1,4 +1,4 @@
-# Rendimiento, Fase 2
+# Rendimiento
 
 Medido el 2026-12-25 en un Ryzen 9 9900X (24 hilos) y una RTX 5070 (driver 620.70.10), Linux, perfil
 release. Medianas de criterion en ms por fotograma, con 100 puntos. "Antes" es el commit a1c7729.
@@ -37,3 +37,13 @@ RAYON_NUM_THREADS=1 cargo bench -p metamorphia-core
 cargo bench -p metamorphia-gpu
 cargo run --release -p metamorphia-core --example lattice_error
 ```
+
+## Plug-in en Natron 2.6 (Fase 3)
+
+Tiempo por fotograma de lector en caché, morph, recorte a 16 x 16 y escritura; 100 puntos, bicúbico,
+mediana de 17 fotogramas, dos rondas. "Al inicio" es la primera versión del plug-in, que copiaba el resultado.
+
+| ms | CPU, al inicio | CPU | Prototipo OpenCL |
+|---|---|---|---|
+| 1080p | 45-48 | 42 | 40 |
+| 4K | 165 | 154-155 | 156 |

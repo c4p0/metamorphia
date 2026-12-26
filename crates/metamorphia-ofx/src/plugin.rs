@@ -8,7 +8,7 @@ use std::{
     },
 };
 
-use metamorphia_core::{DVec2, Filter, MorphParams, render};
+use metamorphia_core::{DVec2, Filter, MorphParams, row_renderer};
 
 use crate::{
     image::FloatImage,
@@ -241,9 +241,9 @@ impl Effect {
         let (t_warp, t_blend) = params::positions(params, time)?;
         let spec = params::spec(params, time, frame_a, frame_b)?;
         let morph = MorphParams { t_warp, t_blend, filter: Filter::Bicubic, ..MorphParams::linked(0.0) };
-        let result = render(&a, &b, &spec, morph).map_err(|_| Status::FAILED)?;
+        let render = row_renderer(&a, &b, &spec, morph).map_err(|_| Status::FAILED)?;
 
         let output = self.suites.clip_image(self.handle, kOfxImageEffectOutputClipName, time)?;
-        FloatImage::new(&output)?.write(window, &result, region.x1, region.y2)
+        FloatImage::new(&output)?.write(window, region, render)
     }
 }

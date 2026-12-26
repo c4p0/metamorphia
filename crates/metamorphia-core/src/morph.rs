@@ -110,27 +110,39 @@ pub fn counterpart(
 
 /// Renders one position of the morph. The result has image A's size.
 pub fn render(a: &Image, b: &Image, spec: &MorphSpec, params: MorphParams) -> Result<Image, MorphError> {
+    Ok(Image::from_finite_rows(a.width(), a.height(), row_renderer(a, b, spec, params)?))
+}
+
+/// Like [`render`] for callers with memory of their own: returns a function that renders the row
+/// with the given number into a slice as long as image A is wide.
+pub fn row_renderer<'a>(
+    a: &'a Image,
+    b: &'a Image,
+    spec: &MorphSpec,
+    params: MorphParams,
+) -> Result<impl Fn(usize, &mut [[f32; 4]]) + Sync + 'a, MorphError> {
     let blend = params.t_blend;
     if !(0.0..=1.0).contains(&blend) {
         return Err(MorphError::Position);
     }
     let size = (a.width(), a.height());
     let warps = MorphWarps::new(spec, size, (b.width(), b.height()), params.t_warp, params.lattice_step)?;
-    Ok(Image::from_finite_rows(size.0, size.1, |y, row| {
+    let edge = spec.edge;
+    Ok(move |y: usize, row: &mut [[f32; 4]]| {
         let y = y as f64 + 0.5;
         // An image that doesn't show isn't sampled: the ends of the morph are exact.
         if blend < 1.0 {
             let line = warps.to_a.line(y);
             for (x, out) in row.iter_mut().enumerate() {
-                *out = sample(a, line.map(x as f64 + 0.5), params.filter, spec.edge);
+                *out = sample(a, line.map(x as f64 + 0.5), params.filter, edge);
             }
         }
         if blend > 0.0 {
             let line = warps.to_b.line(y);
             for (x, out) in row.iter_mut().enumerate() {
-                let cb = sample(b, line.map(x as f64 + 0.5), params.filter, spec.edge);
+                let cb = sample(b, line.map(x as f64 + 0.5), params.filter, edge);
                 *out = if blend == 1.0 { cb } else { std::array::from_fn(|c| out[c] * (1.0 - blend) + cb[c] * blend) };
             }
         }
-    }))
+    })
 }

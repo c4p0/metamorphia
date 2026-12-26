@@ -96,9 +96,14 @@ impl<'a> FloatImage<'a> {
         .ok_or(Status::FAILED)
     }
 
-    /// Writes the part `window` of `image`, whose top left corner is at the pixel `(left, top)`;
-    /// `top` is the edge above its first row. Outside `image` it writes transparent pixels.
-    pub fn write(&mut self, window: OfxRectI, image: &Image, left: i32, top: i32) -> Result<()> {
+    /// Fills `window` with a picture whose `render` function writes one row, counted from the top.
+    /// The picture covers `region`; outside it the window becomes transparent.
+    pub fn write(
+        &mut self,
+        window: OfxRectI,
+        region: OfxRectI,
+        render: impl Fn(usize, &mut [Pixel]) + Sync,
+    ) -> Result<()> {
         let rows: Vec<(i32, &mut [Pixel])> = (window.y1..window.y2)
             .map(|y| {
                 let (p, len) = self.span(window.x1, window.x2, y)?;
@@ -108,16 +113,22 @@ impl<'a> FloatImage<'a> {
             })
             .collect::<Option<_>>()
             .ok_or(Status::FAILED)?;
+        let width = usize::try_from(region.x2 - region.x1).map_err(|_| Status::FAILED)?;
         rows.into_par_iter().for_each(|(y, out)| {
-            out.fill([0.0; 4]);
-            let row = usize::try_from(i64::from(top) - 1 - i64::from(y)).ok();
-            let Some(row) = row.and_then(|y| image.pixels().chunks_exact(image.width()).nth(y)) else { return };
-            // Columns of `image` that the window shows.
-            let from = (i64::from(window.x1) - i64::from(left)).clamp(0, row.len() as i64);
-            let to = (i64::from(window.x2) - i64::from(left)).clamp(from, row.len() as i64);
-            let start = (from + i64::from(left) - i64::from(window.x1)) as usize;
-            if from < to {
-                out[start..start + (to - from) as usize].copy_from_slice(&row[from as usize..to as usize]);
+            if y < region.y1 || y >= region.y2 {
+                out.fill([0.0; 4]);
+                return;
+            }
+            let row = (region.y2 - 1 - y) as usize;
+            if (window.x1, window.x2) == (region.x1, region.x2) {
+                render(row, out);
+                return;
+            }
+            let mut whole = vec![[0.0; 4]; width];
+            render(row, &mut whole);
+            for (pixel, x) in out.iter_mut().zip(window.x1..) {
+                let column = usize::try_from(i64::from(x) - i64::from(region.x1)).ok();
+                *pixel = column.and_then(|x| whole.get(x)).copied().unwrap_or_default();
             }
         });
         Ok(())
@@ -188,16 +199,31 @@ mod tests {
             let source = host(&mut numbered(), flipped).to_image().unwrap();
             let mut data = vec![[9.0; 4]; 15];
             let window = OfxRectI { x1: 0, y1: 3, x2: 3, y2: 5 };
-            // The picture sits one pixel further right and up, so the window sees past its edges.
-            host(&mut data, flipped).write(window, &source, 0, 6).unwrap();
+            // The picture sits one pixel further right and up.
+            let region = OfxRectI { x1: 0, y1: 3, x2: 4, y2: 6 };
+            let render = |y: usize, row: &mut [Pixel]| row.copy_from_slice(&source.pixels()[y * 4..][..4]);
+            host(&mut data, flipped).write(window, region, render).unwrap();
             let mut expected = vec![[9.0; 4]; 15];
             let row = |y: usize| if flipped { 2 - y } else { y };
             for (y, x) in [(1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3)] {
                 expected[row(y) * 5 + x] = numbered()[row(y - 1) * 5 + x - 1];
             }
             assert_eq!(data, expected, "flipped: {flipped}");
+            // Past the picture's edges, on the left and below, the window is transparent.
+            let window = OfxRectI { x1: -1, y1: 2, x2: 3, y2: 5 };
+            host(&mut data, flipped).write(window, region, render).unwrap();
+            for (y, x) in [(0, 0), (0, 1), (0, 2), (0, 3), (1, 0), (2, 0)] {
+                expected[row(y) * 5 + x] = [0.0; 4];
+            }
+            assert_eq!(data, expected, "flipped: {flipped}");
+            // A window as wide as the picture is rendered in place.
+            let window = OfxRectI { x1: -1, y1: 3, x2: 3, y2: 5 };
+            host(&mut data, flipped).write(window, OfxRectI { x1: -1, y1: 2, x2: 3, y2: 5 }, render).unwrap();
+            for (y, x) in [(1, 0), (1, 3), (2, 0), (2, 3)] {
+                assert_eq!(data[row(y) * 5 + x], numbered()[row(y) * 5 + x], "flipped: {flipped}");
+            }
             let outside = OfxRectI { x1: 0, y1: 3, x2: 4, y2: 5 };
-            assert_eq!(host(&mut data, flipped).write(outside, &source, 0, 6), Err(Status::FAILED));
+            assert_eq!(host(&mut data, flipped).write(outside, region, render), Err(Status::FAILED));
         }
     }
 }
