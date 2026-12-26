@@ -125,3 +125,18 @@ fn a_morph_backwards_is_the_morph_of_the_swapped_images() {
         }
     }
 }
+
+#[test]
+fn much_smoothing_of_points_almost_on_a_line_can_be_solved() {
+    let pair = |id, a: [f64; 2], b: [f64; 2]| PointPair { id, a: a.into(), b: b.into(), enabled: true };
+    let pairs = vec![
+        pair(0, [1.552258208818576, -2.8204148436913545], [0.6018588287820066, -7.163425169682567]),
+        pair(1, [-0.8109457792774604, -4.681547096490763], [0.9856709029130446, -9.99753989230069]),
+        pair(2, [0.16702837034197504, -3.911244508773663], [3.209757057082472, 9.889433816031417]),
+    ];
+    let image = Image::from_fn(4, 4, |_, _| [1.0; 4]).unwrap();
+    for lambda in [0.0, 1.0, 1e3, 1e6, 1e12] {
+        let spec = MorphSpec { pairs: pairs.clone(), lambda, pin: PinMode::None, ..Default::default() };
+        assert_eq!(render(&image, &image, &spec, MorphParams::linked(0.0)), Ok(image.clone()), "{lambda}");
+    }
+}

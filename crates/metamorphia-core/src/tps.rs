@@ -67,12 +67,14 @@ impl ThinPlateSpline {
         let size = n + 1 + axes.len();
         let cols = size + 2 * N;
         let mut m = vec![0.0; size * cols];
+        // Solves for the weights times this, or much smoothing would dwarf the polynomial's part.
+        let balance = lambda.max(1.0);
         for (i, (p, sums, weight)) in merged.iter().enumerate() {
             for (j, (q, ..)) in merged.iter().enumerate() {
-                m[i * cols + j] = kernel(p.distance_squared(*q));
+                m[i * cols + j] = kernel(p.distance_squared(*q)) / balance;
             }
             // This kernel is conditionally positive definite, so smoothing adds to the diagonal.
-            m[i * cols + i] += lambda / weight;
+            m[i * cols + i] += lambda / weight / balance;
             for (k, basis) in std::iter::once(1.0).chain(axes.iter().map(|a| a.dot(*p))).enumerate() {
                 m[i * cols + n + k] = basis;
                 m[(n + k) * cols + i] = basis;
@@ -94,7 +96,7 @@ impl ThinPlateSpline {
             Self {
                 origin,
                 inv_scale,
-                terms: merged.iter().enumerate().map(|(i, p)| (p.0, at(i))).collect(),
+                terms: merged.iter().enumerate().map(|(i, p)| (p.0, at(i) / balance)).collect(),
                 constant: at(n),
                 linear,
             }
