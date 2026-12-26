@@ -154,7 +154,6 @@ pub fn define(params: ParamSet) -> Result<()> {
             p.set_string(kOfxPropLabel, 0, &label)?;
             p.set_string(kOfxParamPropParent, 0, group)?;
             p.set_string(kOfxParamPropDoubleType, 0, kOfxParamDoubleTypeXYAbsolute)?;
-            p.set_string(kOfxParamPropDefaultCoordinateSystem, 0, kOfxParamCoordinatesCanonical)?;
             p.set_doubles(kOfxParamPropDefault, &[0.0, 0.0])?;
             p.set_int(kOfxParamPropSecret, 1)?;
             // Optional in OFX: not every host draws handles.

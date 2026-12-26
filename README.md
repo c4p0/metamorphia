@@ -34,7 +34,8 @@ A points file, in pixels from the top left of each image:
 - `crates/metamorphia-core`: control points, thin-plate-spline warp, blend.
 - `crates/metamorphia-gpu`: the same render on the GPU, for previews.
 - `crates/metamorphia-io`: PNG, JPEG, TIFF and EXR files, project files.
-- `crates/metamorphia-ofx`: the OpenFX plug-in, tried in Natron 2.5.0 and 2.6 (see below).
+- `crates/metamorphia-ofx`: the OpenFX plug-in, tried in Natron 2.5.0 and 2.6, and in
+  DaVinci Resolve Studio 21.1 (see below).
 - `docs/adr`: design decisions. `docs/rendimiento.md`: benchmark results.
 
 ## OpenFX plug-in
@@ -47,6 +48,9 @@ OFX_PLUGIN_PATH=~/OFX <Natron folder>/Natron
 Connect the images to A and B, raise Points, drag the handles in the viewer and animate Shape. Or
 choose a project file of the desktop app and press Import. Up to 32 pairs can be edited and
 animated; an imported project may have more.
+
+Known limit: Natron 2.5 can't undo the dragging of a handle, of this or any other plug-in that lets
+Natron draw them. Natron 2.6 can.
 
 `tests/natron/smoke.sh <Natron folder>` compares Natron's frames with the command line's.
 `tests/natron/gui.py` tries the handles in Natron 2.6's window.

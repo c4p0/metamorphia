@@ -87,11 +87,23 @@ unsafe fn name<'a>(p: *const c_char) -> &'a CStr {
     unsafe { CStr::from_ptr(p) }
 }
 
+/// Resolve 21.1 doesn't know these, and drops a plug-in that insists.
+const REFUSED: [&CStr; 3] =
+    [kOfxPropPluginDescription, kOfxParamPropDefaultCoordinateSystem, kOfxParamPropUseHostOverlayHandle];
+
 unsafe extern "C" fn set_string(p: OfxPropertySetHandle, n: *const c_char, i: c_int, v: *const c_char) -> c_int {
+    // SAFETY: as below.
+    if REFUSED.contains(&unsafe { name(n) }) {
+        return UNKNOWN;
+    }
     unsafe { at::<Props, _>(p).set(name(n), i as usize, Text(name(v).into())) };
     OK
 }
 unsafe extern "C" fn set_int(p: OfxPropertySetHandle, n: *const c_char, i: c_int, v: c_int) -> c_int {
+    // SAFETY: as below.
+    if REFUSED.contains(&unsafe { name(n) }) {
+        return UNKNOWN;
+    }
     unsafe { at::<Props, _>(p).set(name(n), i as usize, Int(v)) };
     OK
 }

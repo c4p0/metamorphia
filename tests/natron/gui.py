@@ -59,6 +59,10 @@ assert NatronGuiTest.waitIdle()
 print("MM dragged", value("a1"))
 assert max(abs(p - q) for p, q in zip(value("a1"), (200, 60))) < 2
 screenshot("dragged")
+NatronGuiTest.sendKey("Viewer1", "Ctrl+Z")
+assert NatronGuiTest.waitIdle()
+print("MM undone", value("a1"))
+assert value("a1") == (160.0, 90.0)
 
 # Only B's points.
 show = morph.getParam("showPoints")
